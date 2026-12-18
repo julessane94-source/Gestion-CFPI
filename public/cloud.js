@@ -1,0 +1,214 @@
+/* Intégration Supabase pour le planning partagé CFPI.
+   Le navigateur ne reçoit que la clé publishable ; les accès sont filtrés par RLS. */
+(() => {
+  if (!remoteMode) return;
+
+  const shell = document.querySelector('.app-shell');
+  shell.style.display = 'none';
+  const gate = document.createElement('main');
+  gate.className = 'cloud-gate';
+  gate.innerHTML = `
+    <section class="cloud-login-card">
+      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="public/logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
+      <div class="eyebrow"><span class="live-dot"></span> ESPACE PÉDAGOGIQUE</div>
+      <h1>Connexion à votre planning</h1>
+      <p class="subtitle">Connectez-vous avec le compte fourni par le chef des travaux.</p>
+      <form id="cloudLoginForm" class="cloud-login-form">
+        <label>Adresse e-mail<input name="email" type="email" autocomplete="username" required></label>
+        <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+        <div id="cloudLoginError" class="error-list" hidden></div>
+        <button class="button button-primary" type="submit">Se connecter</button>
+      </form>
+      <p class="cloud-login-note">Votre compte doit être créé par l’administrateur du planning.</p>
+    </section>`;
+  document.body.prepend(gate);
+  if (!supabaseClient) {
+    $('#cloudLoginError').textContent = 'Le service de connexion est indisponible. Vérifiez la connexion Internet ou le chargement de Supabase.';
+    $('#cloudLoginError').hidden = false;
+    $('#cloudLoginForm button[type="submit"]').disabled = true;
+    return;
+  }
+  $('#cloudLoginForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const submit = event.currentTarget.querySelector('button[type="submit"]');
+    const errorBox = $('#cloudLoginError');
+    submit.disabled = true;
+    submit.textContent = 'Connexion…';
+    errorBox.hidden = true;
+    const { error } = await supabaseClient.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') });
+    if (error) {
+      errorBox.textContent = 'Connexion impossible. Vérifiez votre adresse e-mail et votre mot de passe.';
+      errorBox.hidden = false;
+      submit.disabled = false;
+      submit.textContent = 'Se connecter';
+    }
+  });
+
+  const logout = document.createElement('button');
+  logout.id = 'cloudLogout';
+  logout.className = 'button button-light cloud-logout';
+  logout.textContent = 'Déconnexion';
+  logout.hidden = true;
+  document.querySelector('.top-actions').append(logout);
+  logout.addEventListener('click', async () => { await supabaseClient.auth.signOut(); });
+
+  function showLogin(message = '') {
+    shell.style.display = 'none';
+    logout.hidden = true;
+    gate.style.display = 'grid';
+    $('#cloudLoginError').textContent = message;
+    $('#cloudLoginError').hidden = !message;
+  }
+
+  function setRoleView() {
+    const isManager = currentProfile.role === 'chef_travaux';
+    $('#sampleBtn').hidden = !isManager;
+    $('#importBtn').hidden = !isManager;
+    $('#sideImport').hidden = !isManager;
+    $('#manageUsers').hidden = !isManager;
+    logout.hidden = false;
+    const name = document.querySelector('.user-profile strong');
+    const role = document.querySelector('.user-profile small');
+    name.textContent = currentProfile.full_name;
+    role.textContent = isManager ? 'Chef des travaux' : 'Formateur';
+    if (!isManager) {
+      $('#viewMode').value = 'teachers';
+      $('#viewMode').disabled = true;
+      $('#search').value = currentProfile.full_name;
+      searchQuery = currentProfile.full_name;
+      $('.stats').children[0].hidden = true;
+    } else {
+      $('#viewMode').disabled = false;
+      $('.stats').children[0].hidden = false;
+    }
+  }
+
+  async function manageUsers() {
+    openModal(`<div class="modal-head"><div><h3>Gestion des utilisateurs</h3><p class="modal-sub">Créez les comptes des formateurs et consultez les accès existants.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Nom complet</label><input name="full_name" autocomplete="name" required maxlength="120" placeholder="Ex. Aïssatou Diop"></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" autocomplete="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer le compte formateur</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement des comptes…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    const result = $('#userAdminResult');
+    const renderUsers = users => {
+      result.innerHTML = `<h4>Comptes formateurs <span>${users.length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)}</small></span></div>`).join('')}</div>` : '<p class="modal-sub">Aucun compte formateur pour le moment.</p>'}`;
+    };
+    const run = async (action, payload = {}) => {
+      const { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
+      if (error) throw new Error(data?.error || error.message || 'La gestion des comptes est indisponible.');
+      if (data?.error) throw new Error(data.error);
+      return data;
+    };
+    try { renderUsers((await run('list')).users || []); }
+    catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Vérifiez que la fonction sécurisée manage-teachers est déployée dans Supabase.</div>`; }
+    $('#teacherAccountForm').onsubmit = async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = 'Création…';
+      try {
+        const values = Object.fromEntries(new FormData(form));
+        await run('create', values);
+        form.reset();
+        toast('Compte formateur créé');
+        renderUsers((await run('list')).users || []);
+      } catch (error) {
+        result.insertAdjacentHTML('afterbegin', `<div class="error-list" style="margin-bottom:10px">${escapeHtml(error.message || 'Création impossible.')}</div>`);
+      } finally { submit.disabled = false; submit.textContent = 'Créer le compte formateur'; }
+    };
+  }
+  $('#manageUsers').addEventListener('click', manageUsers);
+
+  async function loadSharedPlanning(session) {
+    if (!session) return showLogin();
+    if (cloudLoading) return;
+    cloudLoading = true;
+    const { data: profile, error: profileError } = await supabaseClient.from('profiles').select('id,full_name,role').eq('id', session.user.id).single();
+    if (profileError || !profile) {
+      cloudLoading = false;
+      await supabaseClient.auth.signOut();
+      return showLogin('Ce compte n’est pas encore associé au planning. Contactez le chef des travaux.');
+    }
+    const [courseResult, roomResult] = await Promise.all([
+      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type'),
+      supabaseClient.from('rooms').select('id,name,type,capacity').order('name')
+    ]);
+    cloudLoading = false;
+    if (courseResult.error || roomResult.error) return showLogin('Impossible de charger le planning. Vérifiez la configuration de la base Supabase.');
+    currentProfile = profile;
+    courses = courseResult.data || [];
+    rooms = roomResult.data || [];
+    setRoleView();
+    gate.style.display = 'none';
+    shell.style.display = '';
+    render();
+  }
+
+  supabaseClient.auth.onAuthStateChange((_event, session) => {
+    queueMicrotask(() => loadSharedPlanning(session));
+  });
+
+  async function persistSharedCourses(items) {
+    const newRooms = [...new Set(items.map(item => item.salle))]
+      .filter(name => !rooms.some(room => room.name === name))
+      .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));
+    if (newRooms.length) {
+      const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
+      if (error) throw error;
+    }
+    const rows = items.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
+    const { data, error } = await supabaseClient.from('courses').insert(rows).select('id,jour,debut,fin,salle,cours,formateur,filiere,type');
+    if (error) throw error;
+    courses = [...courses, ...(data || [])];
+    if (newRooms.length) rooms = [...rooms, ...newRooms];
+    render();
+  }
+
+  const localPreview = renderPreview;
+  renderPreview = list => {
+    localPreview(list);
+    const button = $('#confirmImport');
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = 'Enregistrement…';
+      try {
+        await persistSharedCourses(list);
+        closeModal();
+        toast(`${list.length} cours partagés avec succès`);
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = 'Réessayer l’enregistrement';
+        const box = $('#importResult');
+        box.insertAdjacentHTML('afterbegin', `<div class="error-list">${escapeHtml(error.message || 'Enregistrement refusé. Vérifiez le rôle du compte.')}</div>`);
+      }
+    };
+  };
+
+  const localAddCourse = addCourse;
+  addCourse = () => {
+    localAddCourse();
+    $('#courseForm').onsubmit = async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const course = { jour: form.get('jour'), debut: form.get('debut'), fin: form.get('fin'), salle: form.get('salle'), formateur: String(form.get('formateur')).trim(), filiere: String(form.get('filiere')).trim(), cours: String(form.get('cours')).trim(), type: 'Cours' };
+      if (toMin(course.debut) < DAY_MIN || toMin(course.fin) > DAY_MAX || toMin(course.fin) <= toMin(course.debut)) {
+        $('#courseError').innerHTML = '<div class="error-list">Vérifiez les horaires : de 08:00 à 18:00, avec une fin postérieure au début.</div>';
+        return;
+      }
+      const collisions = conflicts([...courses, course]).filter(item => item.a === course || item.b === course);
+      if (collisions.length) {
+        $('#courseError').innerHTML = '<div class="error-list">Ce créneau chevauche un cours déjà planifié pour cette salle ou ce formateur.</div>';
+        return;
+      }
+      try {
+        await persistSharedCourses([course]);
+        closeModal();
+        toast('Cours ajouté au planning partagé');
+      } catch (error) {
+        $('#courseError').innerHTML = `<div class="error-list">${escapeHtml(error.message || 'Enregistrement refusé. Vérifiez le rôle du compte.')}</div>`;
+      }
+    };
+  };
+
+  supabaseClient.auth.getSession().then(({ data }) => loadSharedPlanning(data.session));
+})();
