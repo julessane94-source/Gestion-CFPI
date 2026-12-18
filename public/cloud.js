@@ -9,7 +9,7 @@
   gate.className = 'cloud-gate';
   gate.innerHTML = `
     <section class="cloud-login-card">
-      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="public/logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
+      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
       <div class="eyebrow"><span class="live-dot"></span> ESPACE PÉDAGOGIQUE</div>
       <h1>Connexion à votre planning</h1>
       <p class="subtitle">Connectez-vous avec le compte fourni par le chef des travaux.</p>
@@ -147,7 +147,7 @@
     queueMicrotask(() => loadSharedPlanning(session));
   });
 
-  async function persistSharedCourses(items) {
+  async function persistSharedCourses(items, { replace = false } = {}) {
     const newRooms = [...new Set(items.map(item => item.salle))]
       .filter(name => !rooms.some(room => room.name === name))
       .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));
@@ -156,9 +156,17 @@
       if (error) throw error;
     }
     const rows = items.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
+    const previous = courses.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
+    if (replace && previous.length) {
+      const { error: deleteError } = await supabaseClient.from('courses').delete().not('id', 'is', null);
+      if (deleteError) throw deleteError;
+    }
     const { data, error } = await supabaseClient.from('courses').insert(rows).select('id,jour,debut,fin,salle,cours,formateur,filiere,type');
-    if (error) throw error;
-    courses = [...courses, ...(data || [])];
+    if (error) {
+      if (replace && previous.length) await supabaseClient.from('courses').insert(previous);
+      throw error;
+    }
+    courses = replace ? (data || []) : [...courses, ...(data || [])];
     if (newRooms.length) rooms = [...rooms, ...newRooms];
     render();
   }
@@ -172,9 +180,11 @@
       button.disabled = true;
       button.textContent = 'Enregistrement…';
       try {
-        await persistSharedCourses(list);
+        const replace = $('#importMode').value === 'replace';
+        if (replace && !window.confirm('Remplacer tout le planning actuel par le fichier importé ? Cette opération mettra à jour le planning de tous les formateurs et de toutes les salles.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
+        await persistSharedCourses(list, { replace });
         closeModal();
-        toast(`${list.length} cours partagés avec succès`);
+        toast(replace ? `Planning remplacé par ${list.length} cours` : `${list.length} cours ajoutés au planning`);
       } catch (error) {
         button.disabled = false;
         button.textContent = 'Réessayer l’enregistrement';
