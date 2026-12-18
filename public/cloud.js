@@ -67,6 +67,9 @@
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
     $('#manageUsers').hidden = !isManager;
+    $('#manageScheduleUploads').hidden = !isManager;
+    $('#printInbox').hidden = !isManager;
+    $('#myPrintSpace').hidden = isManager;
     logout.hidden = false;
     const name = document.querySelector('.user-profile strong');
     const role = document.querySelector('.user-profile small');
@@ -116,6 +119,119 @@
       } finally { submit.disabled = false; submit.textContent = 'Créer le compte formateur'; }
     };
   }
+  function startOfCurrentWeek() {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  async function cleanupExpiredPrintFiles() {
+    const query = supabaseClient.from('print_submissions').select('id,storage_path').lt('week_start', startOfCurrentWeek());
+    const { data: expired, error } = currentProfile.role === 'chef_travaux' ? await query : await query.eq('user_id', currentProfile.id);
+    if (error || !expired?.length) return;
+    const { error: storageError } = await supabaseClient.storage.from('print-submissions').remove(expired.map(file => file.storage_path));
+    if (storageError) throw storageError;
+    const { error: deleteError } = await supabaseClient.from('print_submissions').delete().in('id', expired.map(file => file.id));
+    if (deleteError) throw deleteError;
+  }
+
+  async function renderPrintFiles(list, container, manager) {
+    const userIds = [...new Set(list.map(file => file.user_id))];
+    let names = new Map();
+    if (manager && userIds.length) {
+      const { data } = await supabaseClient.from('profiles').select('id,full_name').in('id', userIds);
+      names = new Map((data || []).map(profile => [profile.id, profile.full_name]));
+    }
+    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span><button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    container.querySelectorAll('[data-print-download]').forEach(button => button.onclick = async () => {
+      const file = list.find(item => item.id === button.dataset.printDownload);
+      const { data, error } = await supabaseClient.storage.from('print-submissions').createSignedUrl(file.storage_path, 90);
+      if (error) return toast('Téléchargement impossible pour le moment');
+      window.open(data.signedUrl, '_blank', 'noopener');
+    });
+    container.querySelectorAll('[data-print-delete]').forEach(button => button.onclick = async () => {
+      const file = list.find(item => item.id === button.dataset.printDelete);
+      if (!window.confirm(`Supprimer « ${file.file_name} » ?`)) return;
+      const { error: storageError } = await supabaseClient.storage.from('print-submissions').remove([file.storage_path]);
+      if (storageError) return toast('Suppression impossible. Réessayez.');
+      const { error } = await supabaseClient.from('print_submissions').delete().eq('id', file.id);
+      if (error) return toast('Impossible de retirer le fichier de la liste.');
+      toast('Fichier supprimé');
+      manager ? openPrintInbox() : openMyPrintSpace();
+    });
+  }
+
+  async function loadPrintFiles(container, manager) {
+    const query = supabaseClient.from('print_submissions')
+      .select('id,user_id,file_name,storage_path,size_bytes,uploaded_at,week_start')
+      .eq('week_start', startOfCurrentWeek()).order('uploaded_at', { ascending: false });
+    const { data, error } = manager ? await query : await query.eq('user_id', currentProfile.id);
+    if (error) {
+      container.innerHTML = '<div class="error-list">Impossible de charger le dépôt. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>';
+      return;
+    }
+    await renderPrintFiles(data || [], container, manager);
+  }
+
+  async function openMyPrintSpace() {
+    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage dépôt différé', error));
+    openModal(`<div class="modal-head"><div><h3>Mon dépôt d’impression</h3><p class="modal-sub">Déposez vos documents à imprimer. Ils sont privés et conservés pour la semaine en cours.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="print-drop"><span>⇧</span><strong>Choisir un ou plusieurs fichiers</strong><small>PDF, Word, Excel ou images · 20 Mo maximum par fichier</small><input id="printFileInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"></label><div id="printUploadStatus"></div><div class="modal-note">Les fichiers de la semaine précédente sont supprimés automatiquement lors de la première ouverture cette semaine.</div><h4>Mes fichiers de cette semaine</h4><div id="printFileList"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    const list = $('#printFileList'), input = $('#printFileInput');
+    loadPrintFiles(list, false);
+    input.onchange = async () => {
+      const files = Array.from(input.files || []);
+      if (!files.length) return;
+      const status = $('#printUploadStatus');
+      status.innerHTML = `<p class="modal-sub">Envoi de ${files.length} fichier(s)…</p>`;
+      for (const file of files) {
+        if (file.size > 20 * 1024 * 1024) { status.insertAdjacentHTML('beforeend', `<div class="error-list">${escapeHtml(file.name)} dépasse 20 Mo.</div>`); continue; }
+        const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-100);
+        const path = `${currentProfile.id}/${startOfCurrentWeek()}/${crypto.randomUUID()}-${safeName}`;
+        const { error: uploadError } = await supabaseClient.storage.from('print-submissions').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+        if (uploadError) { status.insertAdjacentHTML('beforeend', `<div class="error-list">Échec pour ${escapeHtml(file.name)}.</div>`); continue; }
+        const { error } = await supabaseClient.from('print_submissions').insert({ user_id: currentProfile.id, file_name: file.name, storage_path: path, mime_type: file.type || 'application/octet-stream', size_bytes: file.size, week_start: startOfCurrentWeek() });
+        if (error) { await supabaseClient.storage.from('print-submissions').remove([path]); status.insertAdjacentHTML('beforeend', `<div class="error-list">Impossible d’enregistrer ${escapeHtml(file.name)} dans le dépôt.</div>`); }
+      }
+      input.value = '';
+      status.insertAdjacentHTML('beforeend', '<p class="pill-ok">Envoi terminé.</p>');
+      await loadPrintFiles(list, false);
+    };
+  }
+
+  async function openPrintInbox() {
+    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage dépôt différé', error));
+    openModal(`<div class="modal-head"><div><h3>Fichiers à imprimer</h3><p class="modal-sub">Documents déposés par les formateurs cette semaine.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="printFileList"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    await loadPrintFiles($('#printFileList'), true);
+  }
+
+  async function openScheduleUploads() {
+    openModal(`<div class="modal-head"><div><h3>Imports de planning</h3><p class="modal-sub">Révoquer un fichier retire du planning les cours issus de cet import.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="scheduleUploadList"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    const box = $('#scheduleUploadList');
+    const { data, error } = await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,created_at').eq('status', 'active').order('created_at', { ascending: false });
+    if (error) { box.innerHTML = '<div class="error-list">Impossible de charger les imports. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>'; return; }
+    const show = rows => {
+      box.innerHTML = rows.length ? `<div class="user-admin-list">${rows.map(file => `<div class="user-admin-row"><span><strong>${escapeHtml(file.file_name)}</strong><small>${file.course_count} cours · ${new Date(file.created_at).toLocaleString('fr-FR')}</small></span><button class="button button-light" data-revoke-upload="${file.id}">Révoquer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun import actif.</p>';
+      box.querySelectorAll('[data-revoke-upload]').forEach(button => button.onclick = async () => {
+        const file = rows.find(item => item.id === button.dataset.revokeUpload);
+        if (!window.confirm(`Révoquer « ${file.file_name} » et retirer ses cours du planning ?`)) return;
+        const { error: removeError } = await supabaseClient.from('courses').delete().eq('upload_id', file.id);
+        if (removeError) return toast('Impossible de retirer les cours de cet import.');
+        const { error: revokeError } = await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', file.id);
+        if (revokeError) return toast('Cours retirés, mais statut de l’import non actualisé.');
+        courses = courses.filter(course => course.upload_id !== file.id);
+        render(); toast('Import révoqué'); await openScheduleUploads();
+      });
+    };
+    show(data || []);
+  }
+
+  $('#manageScheduleUploads').addEventListener('click', openScheduleUploads);
+  $('#printInbox').addEventListener('click', openPrintInbox);
+  $('#myPrintSpace').addEventListener('click', openMyPrintSpace);
   $('#manageUsers').addEventListener('click', manageUsers);
 
   async function loadSharedPlanning(session) {
@@ -129,7 +245,7 @@
       return showLogin('Ce compte n’est pas encore associé au planning. Contactez le chef des travaux.');
     }
     const [courseResult, roomResult] = await Promise.all([
-      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type'),
+      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id'),
       supabaseClient.from('rooms').select('id,name,type,capacity').order('name')
     ]);
     cloudLoading = false;
@@ -137,6 +253,7 @@
     currentProfile = profile;
     courses = courseResult.data || [];
     rooms = roomResult.data || [];
+    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage hebdomadaire différé', error));
     setRoleView();
     gate.style.display = 'none';
     shell.style.display = '';
@@ -155,18 +272,37 @@
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
       if (error) throw error;
     }
-    const rows = items.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
     const previous = courses.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
-    if (replace && previous.length) {
+    if (replace) {
       const { error: deleteError } = await supabaseClient.from('courses').delete().not('id', 'is', null);
       if (deleteError) throw deleteError;
+      await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('status', 'active');
     }
-    const { data, error } = await supabaseClient.from('courses').insert(rows).select('id,jour,debut,fin,salle,cours,formateur,filiere,type');
-    if (error) {
-      if (replace && previous.length) await supabaseClient.from('courses').insert(previous);
-      throw error;
+    const groups = new Map();
+    for (const item of items) {
+      const fileName = item.upload_file_name || '';
+      if (!groups.has(fileName)) groups.set(fileName, []);
+      groups.get(fileName).push(item);
     }
-    courses = replace ? (data || []) : [...courses, ...(data || [])];
+    const saved = [];
+    for (const [fileName, group] of groups) {
+      let uploadId = null;
+      if (fileName) {
+        const { data: batch, error: batchError } = await supabaseClient.from('schedule_uploads')
+          .insert({ file_name: fileName, imported_by: currentProfile.id, course_count: group.length }).select('id').single();
+        if (batchError) throw batchError;
+        uploadId = batch.id;
+      }
+      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type, upload_id: uploadId }));
+      const { data, error } = await supabaseClient.from('courses').insert(rows)
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id');
+      if (error) {
+        if (uploadId) await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', uploadId);
+        throw error;
+      }
+      saved.push(...(data || []));
+    }
+    courses = replace ? saved : [...courses, ...saved];
     if (newRooms.length) rooms = [...rooms, ...newRooms];
     render();
   }

@@ -52,3 +52,12 @@ L'offre OVH gratuite de 100 Mo peut héberger les fichiers statiques de l'interf
 Les imports tabulaires reconnaissent les variantes courantes des intitulés en français et en anglais. Les colonnes minimales sont le jour, les horaires, la salle, le cours et le formateur ; un créneau unique peut combiner début et fin. Les grilles par jour et par heure sont aussi reconnues. Les fichiers PDF doivent contenir du texte sélectionnable ; un PDF scanné doit d’abord passer par une reconnaissance optique de caractères (OCR). Les anciens fichiers Word `.doc` doivent être convertis en `.docx`. Les horaires doivent être compris entre 08:00 et 18:00.
 
 Sans configuration Supabase, l'application fonctionne uniquement en démonstration locale : les utilisateurs ne partagent pas leurs données. Le projet Supabase `cfpi-planning` a été créé, son schéma SQL exécuté et ses paramètres de connexion ajoutés à `config.js`. Il reste à créer les comptes du chef des travaux et des formateurs, puis à publier les fichiers configurés sur l'hébergement du sous-domaine.
+
+## Imports multiples et dépôt d'impression
+
+Après le schéma principal, exécutez une fois [`supabase/uploads-and-print-drop.sql`](supabase/uploads-and-print-drop.sql) dans le SQL Editor Supabase. Cette migration crée le suivi des imports révocables, le dépôt privé des documents à imprimer et les règles d'accès par compte.
+
+- Le chef des travaux peut sélectionner plusieurs fichiers de planning dans un même import. Chaque fichier reste identifié séparément dans « Imports de planning » ; le révoquer retire du planning les cours qu'il a apportés.
+- Chaque formateur possède son dépôt privé. Il peut téléverser plusieurs documents PDF, Word, Excel ou image ; le chef des travaux consulte et télécharge les dépôts dans « Fichiers à imprimer ».
+- Le dépôt affiche les fichiers de la semaine en cours. Les fichiers des semaines précédentes sont supprimés lors de la première ouverture du dépôt ou connexion de la semaine. En l'absence de toute visite de l'application, le nettoyage se déclenche à la prochaine ouverture.
+- Taille maximale par fichier : 20 Mo. Les documents sont stockés dans un bucket Supabase privé et les accès sont filtrés par compte.
