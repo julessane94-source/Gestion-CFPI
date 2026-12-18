@@ -29,20 +29,30 @@ Deno.serve(async request => {
   try {
     const body = await request.json();
     if (body.action === 'create') {
-      const fullName = String(body.full_name || '').trim().replace(/\s+/g, ' ');
+      const fullName = String(body.full_name || '').trim();
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       if (fullName.length < 2 || fullName.length > 120) return respond({ error: 'Saisissez un nom complet valide.' }, 400);
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return respond({ error: 'Saisissez une adresse e-mail valide.' }, 400);
+      const emailParts = email.split('@');
+      if (emailParts.length !== 2 || !emailParts[0] || !emailParts[1].includes('.') || email.includes(' ')) return respond({ error: 'Saisissez une adresse e-mail valide.' }, 400);
       if (password.length < 8) return respond({ error: 'Le mot de passe provisoire doit contenir au moins 8 caractères.' }, 400);
+      const teacherId = String(body.teacher_id || '');
+      const { data: teacher, error: teacherError } = await admin.from('teachers').select('id,full_name,user_id,active').eq('id', teacherId).single();
+      if (teacherError || !teacher || !teacher.active) return respond({ error: 'Sélectionnez un formateur actif dans le répertoire.' }, 400);
+      if (teacher.user_id) return respond({ error: 'Ce formateur possède déjà un compte. Un seul compte est autorisé par formateur.' }, 409);
+      if (teacher.full_name.toLocaleLowerCase('fr') !== fullName.toLocaleLowerCase('fr')) return respond({ error: 'Le nom du compte doit correspondre au formateur sélectionné.' }, 400);
       const { data, error } = await admin.auth.admin.createUser({
         email, password, email_confirm: true, user_metadata: { full_name: fullName },
       });
       if (error) return respond({ error: error.message.includes('already been registered') ? 'Cette adresse e-mail possède déjà un compte.' : 'Supabase n’a pas pu créer ce compte. Vérifiez les règles de mot de passe.' }, 400);
+      const { data: bound, error: bindError } = await admin.from('teachers').update({ user_id: data.user.id }).eq('id', teacher.id).is('user_id', null).select('id').maybeSingle();
+      if (bindError || !bound) { await admin.auth.admin.deleteUser(data.user.id); return respond({ error: 'Impossible d’affecter ce compte au formateur. Vérifiez qu’il ne possède pas déjà un compte.' }, 409); }
+      const { error: profileBindError } = await admin.from('profiles').update({ full_name: teacher.full_name, teacher_id: teacher.id }).eq('id', data.user.id);
+      if (profileBindError) { await admin.from('teachers').update({ user_id: null }).eq('id', teacher.id).eq('user_id', data.user.id); await admin.auth.admin.deleteUser(data.user.id); return respond({ error: 'Compte créé mais affectation impossible.' }, 500); }
       return respond({ user: { id: data.user.id, full_name: fullName, email } }, 201);
     }
     if (body.action === 'list') {
-      const { data: profiles, error: listError } = await caller.from('profiles').select('id,full_name').eq('role', 'formateur').order('full_name');
+      const { data: profiles, error: listError } = await admin.from('teachers').select('id,full_name,user_id,active').order('full_name');
       if (listError) return respond({ error: 'Impossible de lire les profils formateurs.' }, 500);
       const users = [];
       for (let page = 1; page <= 100; page++) {
@@ -52,7 +62,27 @@ Deno.serve(async request => {
         if (batch.users.length < 1000) break;
       }
       const emailById = new Map(users.map(user => [user.id, user.email || '']));
-      return respond({ users: (profiles || []).map(item => ({ ...item, email: emailById.get(item.id) || '' })) });
+      return respond({ users: (profiles || []).map(item => ({ ...item, email: emailById.get(item.user_id) || '' })) });
+    }
+    if (body.action === 'add_teacher') {
+      const fullName = String(body.full_name || '').trim();
+      if (fullName.length < 2 || fullName.length > 120) return respond({ error: 'Saisissez un nom complet valide.' }, 400);
+      const { data, error } = await admin.from('teachers').insert({ full_name: fullName }).select('id,full_name,user_id,active').single();
+      if (error) return respond({ error: error.code === '23505' ? 'Ce formateur existe déjà.' : 'Impossible d’ajouter ce formateur.' }, 400);
+      return respond({ teacher: data }, 201);
+    }
+    if (body.action === 'remove_teacher') {
+      const teacherId = String(body.teacher_id || '');
+      const { data: teacher } = await admin.from('teachers').select('id,user_id').eq('id', teacherId).single();
+      if (!teacher) return respond({ error: 'Formateur introuvable.' }, 404);
+      const { error } = await admin.from('teachers').update({ active: false, user_id: null }).eq('id', teacherId);
+      if (error) return respond({ error: 'Impossible de retirer ce formateur.' }, 400);
+      if (teacher.user_id) {
+        const { error: banError } = await admin.auth.admin.updateUserById(teacher.user_id, { ban_duration: '876000h' });
+        if (banError) return respond({ error: 'Le formateur a été retiré du répertoire, mais son compte n’a pas pu être désactivé.' }, 500);
+        await admin.from('profiles').update({ teacher_id: null, full_name: `Compte désactivé ${teacher.user_id}` }).eq('id', teacher.user_id);
+      }
+      return respond({ ok: true });
     }
     return respond({ error: 'Action inconnue.' }, 400);
   } catch {

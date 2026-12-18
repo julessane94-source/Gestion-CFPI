@@ -24,15 +24,20 @@ L'application est préparée pour utiliser Supabase comme base de données parta
 ## Activer le planning partagé
 
 1. Créez un projet Supabase sur le plan gratuit, puis exécutez [`supabase/schema.sql`](supabase/schema.sql) dans son SQL Editor.
-2. Désactivez les inscriptions publiques dans les paramètres d'authentification. Créez le compte du chef des travaux dans Authentication > Users, puis utilisez la requête de mise à niveau du profil commentée à la fin du fichier SQL pour le rôle `chef_travaux`.
-3. Créez les comptes des formateurs dans Authentication > Users. Pour chaque formateur, réglez `profiles.full_name` sur le même nom que dans l'emploi du temps (par exemple `Mme Fatou Ndiaye`) ; le rôle par défaut est `formateur`.
-4. Copiez [`config.example.js`](config.example.js) sous le nom `config.js` et renseignez l'URL du projet et sa clé publishable (ou l'ancienne clé `anon`). N'utilisez jamais la clé `secret` / `service_role` dans le navigateur.
-5. Déployez `index.html`, `style.css`, `app.js`, `cloud.js`, `config.js` et `modele-planning.csv` dans le dossier racine du sous-domaine OVH. Conservez le fichier [`supabase/schema.sql`](supabase/schema.sql) pour l'administration, mais il n'est pas nécessaire de le placer sur le site public.
-6. Connectez-vous en chef des travaux, puis importez l'emploi du temps. Les formateurs pourront consulter leurs propres cours après connexion ; seuls les comptes `chef_travaux` peuvent ajouter des cours ou importer des plannings.
+2. Exécutez aussi les migrations [`supabase/uploads-and-print-drop.sql`](supabase/uploads-and-print-drop.sql) et [`supabase/directory-presence.sql`](supabase/directory-presence.sql) pour activer les dépôts, répertoires permanents et confirmations.
+3. Désactivez les inscriptions publiques dans les paramètres d'authentification. Créez le compte du chef des travaux dans Authentication > Users, puis utilisez la requête de mise à niveau du profil commentée à la fin du fichier SQL pour le rôle `chef_travaux`.
+4. Le chef des travaux ajoute chaque formateur au répertoire depuis l’application, puis lui affecte un compte. Ne créez pas les comptes des formateurs manuellement si vous souhaitez conserver l’association unique.
+5. Copiez [`config.example.js`](config.example.js) sous le nom `config.js` et renseignez l'URL du projet et sa clé publishable (ou l'ancienne clé `anon`). N'utilisez jamais la clé `secret` / `service_role` dans le navigateur.
+6. Déployez `index.html`, `style.css`, `app.js`, `cloud.js`, `config.js` et `modele-planning.csv` dans le dossier racine du sous-domaine OVH. Conservez les fichiers SQL pour l'administration.
+7. Connectez-vous en chef des travaux, puis importez l'emploi du temps. Les formateurs voient uniquement les cours associés à leur compte ; seuls les comptes `chef_travaux` peuvent gérer les ressources ou le planning.
 
-### Gestion des comptes formateurs depuis l’application
+### Gestion du répertoire et des présences
 
-Le bouton « Gestion des utilisateurs » apparaît uniquement pour le chef des travaux. Il permet de créer des comptes formateurs et de consulter les comptes existants. La création passe par une fonction Supabase protégée ; la clé `service_role` ne doit jamais être placée dans `config.js`.
+Le bouton « Gestion des utilisateurs » apparaît uniquement pour le chef des travaux. Un compte est lié à un formateur précis, et un identifiant unique empêche d’affecter un second compte à la même personne. Retirer un formateur désactive son compte ; les cours historiques restent conservés. Le chef peut aussi ajouter et retirer des salles.
+
+Le répertoire des formateurs et des classes est conservé séparément des cours : remplacer un planning ne l’efface pas. Les classes/filières sont recensées à partir des emplois du temps importés.
+
+Les demandes de présence du jour sont créées lorsque le chef des travaux ouvre sa session. Les formateurs connectés voient une alerte dans l’application et peuvent confirmer leur présence ou signaler une absence. Le chef consulte les réponses dans « Confirmations de présence ». L’application doit être ouverte et le formateur connecté pour recevoir l’alerte en direct ; la demande reste consultable à sa prochaine connexion.
 
 Déployez la fonction une fois avec la CLI Supabase :
 

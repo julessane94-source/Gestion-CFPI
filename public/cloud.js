@@ -2,6 +2,8 @@
    Le navigateur ne reçoit que la clé publishable ; les accès sont filtrés par RLS. */
 (() => {
   if (!remoteMode) return;
+  let presenceTimer = null;
+  const announcedPresence = new Set();
 
   const shell = document.querySelector('.app-shell');
   shell.style.display = 'none';
@@ -54,6 +56,8 @@
   logout.addEventListener('click', async () => { await supabaseClient.auth.signOut(); });
 
   function showLogin(message = '') {
+    if (presenceTimer) clearInterval(presenceTimer);
+    currentProfile = null;
     shell.style.display = 'none';
     logout.hidden = true;
     gate.style.display = 'grid';
@@ -67,6 +71,9 @@
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
     $('#manageUsers').hidden = !isManager;
+    $('#manageResources').hidden = !isManager;
+    $('#presenceRequests').hidden = !isManager;
+    $('#myPresence').hidden = isManager;
     $('#manageScheduleUploads').hidden = !isManager;
     $('#printInbox').hidden = !isManager;
     $('#myPrintSpace').hidden = isManager;
@@ -88,11 +95,16 @@
   }
 
   async function manageUsers() {
-    openModal(`<div class="modal-head"><div><h3>Gestion des utilisateurs</h3><p class="modal-sub">Créez les comptes des formateurs et consultez les accès existants.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Nom complet</label><input name="full_name" autocomplete="name" required maxlength="120" placeholder="Ex. Aïssatou Diop"></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" autocomplete="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer le compte formateur</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement des comptes…</p></div>`);
+    openModal(`<div class="modal-head"><div><h3>Formateurs et comptes</h3><p class="modal-sub">Chaque formateur actif peut recevoir un seul compte, qui reste lié à son identité même lorsque le planning change.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addTeacherForm" class="form-grid"><div class="field"><label>Ajouter un formateur au répertoire</label><input name="full_name" required maxlength="120" placeholder="Nom du formateur"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter au répertoire</button></div></form><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Formateur sans compte</label><select name="teacher_id" id="teacherChoice" required></select></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer et affecter le compte</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement du répertoire…</p></div>`);
     $('#closeModal').onclick = closeModal;
     const result = $('#userAdminResult');
     const renderUsers = users => {
-      result.innerHTML = `<h4>Comptes formateurs <span>${users.length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)}</small></span></div>`).join('')}</div>` : '<p class="modal-sub">Aucun compte formateur pour le moment.</p>'}`;
+      teachers = users;
+      const available = users.filter(user => user.active && !user.user_id);
+      $('#teacherChoice').innerHTML = available.map(user => `<option value="${user.id}">${escapeHtml(user.full_name)}</option>`).join('') || '<option value="">Ajoutez d’abord un formateur sans compte</option>';
+      $('#teacherAccountForm button[type="submit"]').disabled = !available.length;
+      result.innerHTML = `<h4>Répertoire des formateurs <span>${users.filter(user=>user.active).length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${user.active ? (user.email ? `Compte : ${escapeHtml(user.email)}` : 'Aucun compte affecté') : 'Retiré du répertoire'}</small></span>${user.active ? `<button class="button button-light" data-remove-teacher="${user.id}">Retirer</button>` : ''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun formateur pour le moment.</p>'}`;
+      result.querySelectorAll('[data-remove-teacher]').forEach(button=>button.onclick=async()=>{const user=users.find(item=>item.id===button.dataset.removeTeacher);if(!confirm(`Retirer ${user.full_name} du répertoire ? Son planning historique reste conservé.`))return;try{await run('remove_teacher',{teacher_id:user.id});await refresh()}catch(error){toast(error.message)}});
     };
     const run = async (action, payload = {}) => {
       const { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
@@ -100,7 +112,8 @@
       if (data?.error) throw new Error(data.error);
       return data;
     };
-    try { renderUsers((await run('list')).users || []); }
+    const refresh=async()=>renderUsers((await run('list')).users||[]);
+    try { await refresh(); }
     catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Vérifiez que la fonction sécurisée manage-teachers est déployée dans Supabase.</div>`; }
     $('#teacherAccountForm').onsubmit = async event => {
       event.preventDefault();
@@ -110,15 +123,54 @@
       submit.textContent = 'Création…';
       try {
         const values = Object.fromEntries(new FormData(form));
+        values.full_name = teachers.find(teacher=>teacher.id===values.teacher_id)?.full_name || '';
         await run('create', values);
         form.reset();
         toast('Compte formateur créé');
-        renderUsers((await run('list')).users || []);
+        await refresh();
       } catch (error) {
         result.insertAdjacentHTML('afterbegin', `<div class="error-list" style="margin-bottom:10px">${escapeHtml(error.message || 'Création impossible.')}</div>`);
       } finally { submit.disabled = false; submit.textContent = 'Créer le compte formateur'; }
     };
+    $('#addTeacherForm').onsubmit=async event=>{event.preventDefault();const full_name=new FormData(event.currentTarget).get('full_name');try{await run('add_teacher',{full_name});event.currentTarget.reset();await refresh();toast('Formateur ajouté au répertoire')}catch(error){result.insertAdjacentHTML('afterbegin',`<div class="error-list">${escapeHtml(error.message)}</div>`)}};
   }
+  async function manageResources() {
+    openModal(`<div class="modal-head"><div><h3>Salles et classes</h3><p class="modal-sub">Le répertoire est conservé indépendamment des emplois du temps.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addRoomForm" class="form-grid"><div class="field"><label>Nouvelle salle ou atelier</label><input name="name" required maxlength="100"></div><div class="field"><label>Type</label><input name="type" value="Salle de cours" required></div><div class="field"><label>Capacité (facultatif)</label><input name="capacity" placeholder="Ex. 24 places"></div><div class="field" style="align-self:end"><button class="button button-primary">Ajouter la salle</button></div></form><div id="resourceList">Chargement…</div>`);
+    $('#closeModal').onclick=closeModal;
+    const refresh=async()=>{const {data,error}=await supabaseClient.from('rooms').select('id,name,type,capacity').order('name');if(error){$('#resourceList').innerHTML='<div class="error-list">Impossible de charger les salles.</div>';return}rooms=data||[];$('#resourceList').innerHTML=`<h4>Salles (${rooms.length})</h4><div class="user-admin-list">${rooms.map(room=>`<div class="user-admin-row"><span><strong>${escapeHtml(room.name)}</strong><small>${escapeHtml(room.type)} · ${escapeHtml(room.capacity)}</small></span><button class="button button-light" data-remove-room="${room.id}">Retirer</button></div>`).join('')}</div><h4>Classes / filières (${classes.length})</h4><div class="user-admin-list">${classes.map(item=>`<div class="user-admin-row"><strong>${escapeHtml(item.name)}</strong></div>`).join('')||'<p class="modal-sub">Les classes seront recensées au prochain import de planning.</p>'}</div>`;$('#resourceList').querySelectorAll('[data-remove-room]').forEach(button=>button.onclick=async()=>{const room=rooms.find(item=>String(item.id)===button.dataset.removeRoom);if(!confirm(`Retirer ${room.name} du répertoire ? Les cours historiques restent conservés.`))return;const {error}=await supabaseClient.from('rooms').delete().eq('id',room.id);if(error)return toast('Impossible de retirer la salle');await refresh();render()})};
+    $('#addRoomForm').onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));const {error}=await supabaseClient.from('rooms').insert(values);if(error)return toast(error.code==='23505'?'Cette salle existe déjà.':'Ajout impossible.');event.currentTarget.reset();await refresh();render();toast('Salle ajoutée')};await refresh();
+  }
+  function todayLocalDate(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
+  async function requestUpcomingPresence(){
+    if(currentProfile?.role!=='chef_travaux')return;
+    const now=new Date(),today=weekdays[(new Date(now.toLocaleString('en-US',{timeZone:'Africa/Dakar'})).getDay()+6)%7],date=todayLocalDate(),minute=now.getTime()/60000;
+    const teachersByName=new Map(teachers.filter(item=>item.active).map(item=>[item.full_name,item.id]));
+    const requests=courses.filter(course=>course.jour===today&&minute<new Date(`${date}T${course.fin}:00+00:00`).getTime()/60000).map(course=>({course_id:course.id,session_date:date,teacher_id:teachersByName.get(course.formateur)})).filter(item=>item.teacher_id);
+    if(requests.length)await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true});
+  }
+  async function refreshPresenceAlerts(){
+    if(!currentProfile)return;
+    if(currentProfile.role==='chef_travaux'){await requestUpcomingPresence().catch(error=>console.warn('Demandes de présence indisponibles',error));return}
+    if(!currentProfile.teacher_id)return;
+    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).eq('session_date',todayLocalDate()).eq('status','pending');
+    if(error)return;
+    const pending=data||[];$('#myPresence').textContent=`✓ Confirmer ma présence${pending.length?` (${pending.length})`:''}`;
+    const fresh=pending.filter(item=>!announcedPresence.has(item.id));
+    fresh.forEach(item=>announcedPresence.add(item.id));
+    if(fresh.length)toast(`Nouvelle demande : confirmez votre présence pour ${fresh[0].courses?.cours||'votre cours'} en ${fresh[0].courses?.salle||'salle'}.`);
+  }
+  async function openPresence(manager){
+    if(manager)await requestUpcomingPresence();
+    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div><div id="presenceList">Chargement…</div>`);$('#closeModal').onclick=closeModal;
+    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)').eq('session_date',date).order('id');
+    if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations. La migration Supabase doit être appliquée.</div>';return}
+    const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
+    $('#presenceList').innerHTML=list.length?`<div class="user-admin-list">${list.map(item=>{const course=item.courses||{};return `<div class="user-admin-row"><span><strong>${escapeHtml(manager?(names.get(item.teacher_id)||course.formateur):`${course.debut} · ${course.cours}`)}</strong><small>${escapeHtml(course.salle||'')} · ${course.debut||''}–${course.fin||''} · ${item.status==='pending'?'En attente':item.status==='present'?'Présence confirmée':'Absent'}</small></span>${!manager&&item.status==='pending'?`<button class="button button-primary" data-presence="present" data-id="${item.id}">Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="${item.id}">Absent(e)</button>`:''}</div>`}).join('')}</div>`:'<p class="modal-sub">Aucune demande en attente. Le chef des travaux crée les demandes du jour en ouvrant son espace ; elles restent disponibles jusqu’à la fin du cours.</p>';
+    if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{const {error:updateError}=await supabaseClient.from('presence_confirmations').update({status:button.dataset.presence,answered_at:new Date().toISOString()}).eq('id',button.dataset.id);if(updateError)return toast('Réponse non enregistrée. Réessayez.');await openPresence(false);toast('Votre réponse a été transmise au chef des travaux')});
+  }
+  $('#manageResources').addEventListener('click',manageResources);
+  $('#presenceRequests').addEventListener('click',()=>openPresence(true));
+  $('#myPresence').addEventListener('click',()=>openPresence(false));
   function startOfCurrentWeek() {
     const date = new Date();
     date.setHours(0, 0, 0, 0);
@@ -238,26 +290,33 @@
     if (!session) return showLogin();
     if (cloudLoading) return;
     cloudLoading = true;
-    const { data: profile, error: profileError } = await supabaseClient.from('profiles').select('id,full_name,role').eq('id', session.user.id).single();
+    const { data: profile, error: profileError } = await supabaseClient.from('profiles').select('id,full_name,role,teacher_id').eq('id', session.user.id).single();
     if (profileError || !profile) {
       cloudLoading = false;
       await supabaseClient.auth.signOut();
       return showLogin('Ce compte n’est pas encore associé au planning. Contactez le chef des travaux.');
     }
-    const [courseResult, roomResult] = await Promise.all([
-      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id'),
-      supabaseClient.from('rooms').select('id,name,type,capacity').order('name')
+    const [courseResult, roomResult, teacherResult, classResult] = await Promise.all([
+      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'),
+      supabaseClient.from('rooms').select('id,name,type,capacity').order('name'),
+      supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name'),
+      supabaseClient.from('classes').select('id,name,active').order('name')
     ]);
     cloudLoading = false;
-    if (courseResult.error || roomResult.error) return showLogin('Impossible de charger le planning. Vérifiez la configuration de la base Supabase.');
+    if (courseResult.error || roomResult.error || teacherResult.error || classResult.error) return showLogin('Impossible de charger le planning. Appliquez les migrations SQL du répertoire des formateurs et des présences dans Supabase.');
     currentProfile = profile;
     courses = courseResult.data || [];
     rooms = roomResult.data || [];
+    teachers = teacherResult.data || [];
+    classes = classResult.data || [];
     await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage hebdomadaire différé', error));
     setRoleView();
     gate.style.display = 'none';
     shell.style.display = '';
     render();
+    if(presenceTimer)clearInterval(presenceTimer);
+    await refreshPresenceAlerts();
+    presenceTimer=setInterval(refreshPresenceAlerts,60000);
   }
 
   supabaseClient.auth.onAuthStateChange((_event, session) => {
@@ -265,6 +324,11 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
+    const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(Boolean))];
+    const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
+    if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name'});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=data||[]}
+    const teacherIdByName=new Map(teachers.map(item=>[item.full_name.trim().toLocaleLowerCase('fr'),item.id]));
+    if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
     const newRooms = [...new Set(items.map(item => item.salle))]
       .filter(name => !rooms.some(room => room.name === name))
       .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));
@@ -272,7 +336,6 @@
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
       if (error) throw error;
     }
-    const previous = courses.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
     if (replace) {
       const { error: deleteError } = await supabaseClient.from('courses').delete().not('id', 'is', null);
       if (deleteError) throw deleteError;
@@ -293,9 +356,9 @@
         if (batchError) throw batchError;
         uploadId = batch.id;
       }
-      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type, upload_id: uploadId }));
+      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, teacher_id: teacherIdByName.get(String(formateur).trim().toLocaleLowerCase('fr')) || null, filiere, type, upload_id: uploadId }));
       const { data, error } = await supabaseClient.from('courses').insert(rows)
-        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id');
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id');
       if (error) {
         if (uploadId) await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', uploadId);
         throw error;
