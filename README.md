@@ -30,6 +30,21 @@ L'application est préparée pour utiliser Supabase comme base de données parta
 5. Déployez `index.html`, `style.css`, `app.js`, `cloud.js`, `config.js` et `modele-planning.csv` dans le dossier racine du sous-domaine OVH. Conservez le fichier [`supabase/schema.sql`](supabase/schema.sql) pour l'administration, mais il n'est pas nécessaire de le placer sur le site public.
 6. Connectez-vous en chef des travaux, puis importez l'emploi du temps. Les formateurs pourront consulter leurs propres cours après connexion ; seuls les comptes `chef_travaux` peuvent ajouter des cours ou importer des plannings.
 
+### Gestion des comptes formateurs depuis l’application
+
+Le bouton « Gestion des utilisateurs » apparaît uniquement pour le chef des travaux. Il permet de créer des comptes formateurs et de consulter les comptes existants. La création passe par une fonction Supabase protégée ; la clé `service_role` ne doit jamais être placée dans `config.js`.
+
+Déployez la fonction une fois avec la CLI Supabase :
+
+```sh
+supabase login
+supabase link --project-ref nbzyhxrplaayeoxdaqml
+supabase secrets set SUPABASE_SERVICE_ROLE_KEY=VOTRE_CLE_SERVICE_ROLE
+supabase functions deploy manage-teachers
+```
+
+La clé `service_role` se trouve dans les paramètres API du projet Supabase. Gardez-la secrète. La fonction vérifie à chaque requête que l’utilisateur connecté a le rôle `chef_travaux`.
+
 L'offre OVH gratuite de 100 Mo peut héberger les fichiers statiques de l'interface, mais n'inclut pas de base de données. Le plan gratuit Supabase fournit une base PostgreSQL et l'authentification, avec des quotas et une mise en pause possible des projets inactifs. Les conditions et quotas peuvent évoluer : consultez la page officielle [Supabase Pricing](https://supabase.com/pricing). Pour un usage essentiel, prévoyez des sauvegardes ou exportez régulièrement les données.
 
 ## Colonnes d’import

@@ -9,7 +9,7 @@
   gate.className = 'cloud-gate';
   gate.innerHTML = `
     <section class="cloud-login-card">
-      <a class="brand cloud-brand" href="#"><span class="brand-logo">c<span>f</span></span><span><strong>CFPI</strong><small>GESTION</small></span></a>
+      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="public/logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
       <div class="eyebrow"><span class="live-dot"></span> ESPACE PÉDAGOGIQUE</div>
       <h1>Connexion à votre planning</h1>
       <p class="subtitle">Connectez-vous avec le compte fourni par le chef des travaux.</p>
@@ -66,6 +66,7 @@
     $('#sampleBtn').hidden = !isManager;
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
+    $('#manageUsers').hidden = !isManager;
     logout.hidden = false;
     const name = document.querySelector('.user-profile strong');
     const role = document.querySelector('.user-profile small');
@@ -82,6 +83,40 @@
       $('.stats').children[0].hidden = false;
     }
   }
+
+  async function manageUsers() {
+    openModal(`<div class="modal-head"><div><h3>Gestion des utilisateurs</h3><p class="modal-sub">Créez les comptes des formateurs et consultez les accès existants.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Nom complet</label><input name="full_name" autocomplete="name" required maxlength="120" placeholder="Ex. Aïssatou Diop"></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" autocomplete="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer le compte formateur</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement des comptes…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    const result = $('#userAdminResult');
+    const renderUsers = users => {
+      result.innerHTML = `<h4>Comptes formateurs <span>${users.length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)}</small></span></div>`).join('')}</div>` : '<p class="modal-sub">Aucun compte formateur pour le moment.</p>'}`;
+    };
+    const run = async (action, payload = {}) => {
+      const { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
+      if (error) throw new Error(data?.error || error.message || 'La gestion des comptes est indisponible.');
+      if (data?.error) throw new Error(data.error);
+      return data;
+    };
+    try { renderUsers((await run('list')).users || []); }
+    catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Vérifiez que la fonction sécurisée manage-teachers est déployée dans Supabase.</div>`; }
+    $('#teacherAccountForm').onsubmit = async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = 'Création…';
+      try {
+        const values = Object.fromEntries(new FormData(form));
+        await run('create', values);
+        form.reset();
+        toast('Compte formateur créé');
+        renderUsers((await run('list')).users || []);
+      } catch (error) {
+        result.insertAdjacentHTML('afterbegin', `<div class="error-list" style="margin-bottom:10px">${escapeHtml(error.message || 'Création impossible.')}</div>`);
+      } finally { submit.disabled = false; submit.textContent = 'Créer le compte formateur'; }
+    };
+  }
+  $('#manageUsers').addEventListener('click', manageUsers);
 
   async function loadSharedPlanning(session) {
     if (!session) return showLogin();
