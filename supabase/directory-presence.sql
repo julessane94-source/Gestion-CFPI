@@ -63,7 +63,7 @@ drop policy if exists "manager requests attendance" on public.presence_confirmat
 create policy "manager requests attendance" on public.presence_confirmations for insert to authenticated with check ((select public.is_chef_travaux()));
 grant select, insert, update, delete on public.teachers, public.classes to authenticated;
 grant select, insert, update on public.teachers to service_role;
-grant update on public.profiles to service_role;
+grant select, update on public.profiles to service_role;
 grant select, insert on public.presence_confirmations to authenticated;
 revoke update on public.presence_confirmations from authenticated;
 grant update(status, answered_at) on public.presence_confirmations to authenticated;

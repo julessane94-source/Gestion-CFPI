@@ -108,7 +108,11 @@
     };
     const run = async (action, payload = {}) => {
       const { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
-      if (error) throw new Error(data?.error || error.message || 'La gestion des comptes est indisponible.');
+      if (error) {
+        let details;
+        try { details = await error.context?.json(); } catch { /* La réponse peut ne pas contenir de JSON. */ }
+        throw new Error(details?.error || data?.error || error.message || 'La gestion des comptes est indisponible.');
+      }
       if (data?.error) throw new Error(data.error);
       return data;
     };
