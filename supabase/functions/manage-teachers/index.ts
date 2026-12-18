@@ -53,11 +53,11 @@ Deno.serve(async request => {
     }
     if (body.action === 'list') {
       const { data: profiles, error: listError } = await admin.from('teachers').select('id,full_name,user_id,active').order('full_name');
-      if (listError) return respond({ error: 'Impossible de lire les profils formateurs.' }, 500);
+      if (listError) return respond({ error: `Lecture du répertoire impossible : ${listError.message}` });
       const users = [];
       for (let page = 1; page <= 100; page++) {
         const { data: batch, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-        if (error) return respond({ error: 'Impossible de lire les comptes formateurs.' }, 500);
+        if (error) return respond({ error: `Lecture des comptes impossible : ${error.message}` });
         users.push(...batch.users);
         if (batch.users.length < 1000) break;
       }
@@ -75,17 +75,19 @@ Deno.serve(async request => {
       const teacherId = String(body.teacher_id || '');
       const { data: teacher } = await admin.from('teachers').select('id,user_id').eq('id', teacherId).single();
       if (!teacher) return respond({ error: 'Formateur introuvable.' }, 404);
-      const { error } = await admin.from('teachers').update({ active: false, user_id: null }).eq('id', teacherId);
-      if (error) return respond({ error: 'Impossible de retirer ce formateur.' }, 400);
       if (teacher.user_id) {
         const { error: banError } = await admin.auth.admin.updateUserById(teacher.user_id, { ban_duration: '876000h' });
-        if (banError) return respond({ error: 'Le formateur a été retiré du répertoire, mais son compte n’a pas pu être désactivé.' }, 500);
-        await admin.from('profiles').update({ teacher_id: null, full_name: `Compte désactivé ${teacher.user_id}` }).eq('id', teacher.user_id);
+        if (banError) return respond({ error: 'Le compte du formateur n’a pas pu être désactivé.' }, 500);
+        const { error: profileError } = await admin.from('profiles').update({ teacher_id: null, full_name: `Compte désactivé ${teacher.user_id}` }).eq('id', teacher.user_id);
+        if (profileError) return respond({ error: 'Compte désactivé, mais son profil doit être mis à jour.' }, 500);
       }
+      const { error } = await admin.from('teachers').update({ active: false, user_id: null }).eq('id', teacherId);
+      if (error) return respond({ error: 'Impossible de retirer ce formateur.' }, 400);
       return respond({ ok: true });
     }
     return respond({ error: 'Action inconnue.' }, 400);
-  } catch {
-    return respond({ error: 'Requête invalide.' }, 400);
+  } catch (error) {
+    console.error('manage-teachers', error);
+    return respond({ error: error instanceof Error ? error.message : 'Requête invalide.' }, 500);
   }
 });
