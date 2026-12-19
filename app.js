@@ -1,4 +1,16 @@
 const DAY_MIN=480,DAY_MAX=1080,STORAGE_KEY='cfpi-planning-v1';
+function keepFirstPlanningTeacher(value){
+  let text=String(value||'');
+  const title=/\b(?:MADAME|MONSIEUR|MME|MELLE|MLLE|MR|M)\.?\s+(?=\p{L})/giu;
+  const matches=[...text.matchAll(title)];
+  for(let i=matches.length-1;i>=1;i--){
+    const match=matches[i],before=text.slice(0,match.index),after=text.slice(match.index+match[0].length);
+    const name=after.match(/^[\p{L}][\p{L}'’.-]*(?:[ \t]+(?!(?:SALLE|ATELIER|LABORATOIRE|LABO|CENTRE|CENTRES|TP|TD|CM|EPS)\b)[\p{L}][\p{L}'’.-]*)?/iu);
+    if(!name)continue;
+    text=before.replace(/(?:\s*[/,;|&+–—-]\s*|\s+\b(?:et|ou)\b\s*)$/iu,' ')+' '+after.slice(name[0].length);
+  }
+  return text.replace(/\s+/g,' ').trim();
+}
 function normalizePlanningCellText(value){
   let text=String(value||'')
     .replace(/\b(MADAME|MONSIEUR|MME|MLLE|MELLE|MR|M)\.(?=\p{L})/giu,'$1. ')
@@ -9,7 +21,7 @@ function normalizePlanningCellText(value){
   const hasRoom=/\b(?:SALLE|ATELIER|LABORATOIRE|LABO|CENTRES?)\b/iu.test(text);
   const hasTeacher=/\b(?:MADAME|MONSIEUR|MME|MELLE|MLLE|MR|M)\.?\s+\p{L}/iu.test(text);
   if(!hasRoom&&hasTeacher)text=text.replace(/\b(?:MI|M1)\s*$/iu,'SALLE MI');
-  return text;
+  return keepFirstPlanningTeacher(text);
 }
 function roomKey(value){return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/œ/g,'o').trim().replace(/\bress?ources?\b/g,'ressource').replace(/\bcent(?:re|res)\b/g,'centre').replace(/\bsalles\b/g,'salle').replace(/\bateliers\b/g,'atelier').replace(/\b(labos|laboratoires)\b/g,m=>m==='labos'?'labo':'laboratoire').replace(/[\s._-]+/g,' ').replace(/\b0+(\d+)\b/g,'$1').trim()}
 function roomName(value, directory=rooms){const key=roomKey(value);if(!key)return String(value??'').trim()||'À préciser';const existing=directory.find(room=>roomKey(room.name)===key);if(existing)return existing.name;const cleaned=String(value).trim().replace(/[\s._-]+/g,' ').replace(/\bcentres\b/gi,'centre').replace(/\bress?ources?\b/gi,'ressource').replace(/\bsalles\b/gi,'salle').replace(/\bateliers\b/gi,'atelier').replace(/\b0+(\d+)\b/g,'$1');return cleaned.split(' ').map((word,i)=>i===0?word.charAt(0).toLocaleUpperCase('fr')+word.slice(1).toLocaleLowerCase('fr'):/^[A-Z\d]{1,3}$/.test(word)?word:word.toLocaleLowerCase('fr')).join(' ')}

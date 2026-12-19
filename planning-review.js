@@ -32,7 +32,8 @@ function splitPlanningTeacherField(value){
   const text=normalizePlanningCellText(value).trim();
   const room=text.match(/\bSALLE\s*(?:MI|\d+|[A-Z](?![\p{L}\d]))\s*$/iu);
   return {
-    formateur:(room?text.slice(0,room.index):text).replace(/[\s/|,;:]+$/g,'').trim(),
+    formateur:(room?text.slice(0,room.index):text)
+      .split(/\s*[/|,;&+]\s*|\s+\b(?:et|ou)\b\s+/iu)[0].replace(/[\s/|,;:]+$/g,'').trim(),
     salle:room?.[0].replace(/SALLE\s*/i,'SALLE ').trim()||''
   };
 }
