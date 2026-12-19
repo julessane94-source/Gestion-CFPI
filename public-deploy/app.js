@@ -1,6 +1,9 @@
 const DAY_MIN=480,DAY_MAX=1080,STORAGE_KEY='cfpi-planning-v1';
 function normalizePlanningCellText(value){
   let text=String(value||'')
+    .replace(/\b(MADAME|MONSIEUR|MME|MLLE|MELLE|MR|M)\.(?=\p{L})/giu,'$1. ')
+    .replace(/([\p{L}])(SALLE|SALE)(?=\s*(?:\d{1,3}\b|MI\b))/giu,'$1 $2')
+    .replace(/\bSALE(?=\s*(?:\d{1,3}\b|MI\b))/giu,'SALLE ')
     .replace(/([\p{L}])(SALLE)(?=\s|$|MI\b|\d)/giu,'$1 $2')
     .replace(/\bSALLE(?=MI\b|\d)/giu,'SALLE ');
   const hasRoom=/\b(?:SALLE|ATELIER|LABORATOIRE|LABO|CENTRES?)\b/iu.test(text);

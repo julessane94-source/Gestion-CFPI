@@ -13,15 +13,34 @@ function planningCellText(node){
   return /^(P|DIV|LI|TR|TD|TH)$/.test(node.nodeName)?text+'\n':text;
 }
 function planningTeacherKey(value){
-  return String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
-    .toLocaleLowerCase('fr').replace(/^(?:madame|monsieur|mme|mlle|melle|mr|m)\.?\s+/,'')
+  const name=splitPlanningTeacherField(value).formateur;
+  return String(name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLocaleLowerCase('fr').replace(/^(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)/,'')
     .replace(/[.\s]+/g,' ').trim();
+}
+function splitPlanningTeacherField(value){
+  const text=normalizePlanningCellText(value).trim();
+  const room=text.match(/\bSALLE\s*(?:MI|\d+|[A-Z](?![\p{L}\d]))\s*$/iu);
+  return {
+    formateur:(room?text.slice(0,room.index):text).replace(/[\s/|,;:]+$/g,'').trim(),
+    salle:room?.[0].replace(/SALLE\s*/i,'SALLE ').trim()||''
+  };
+}
+function cleanPlanningCourseFields(course){
+  const split=splitPlanningTeacherField(course.formateur);
+  const missingRoom=!course.salle||/^à préciser$/i.test(String(course.salle).trim());
+  return {...course,formateur:split.formateur||'À préciser',salle:missingRoom&&split.salle?split.salle:course.salle};
 }
 function matchingPlanningTeacher(name,directory){
   const key=planningTeacherKey(name);
   if(!key||key==='a preciser')return null;
   const matches=directory.filter(teacher=>teacher.active&&planningTeacherKey(teacher.full_name)===key);
   return matches.length===1?matches[0]:null;
+}
+function planningCourseDisplay(course,directory){
+  const cleaned=cleanPlanningCourseFields(course);
+  const teacher=directory.find(item=>item.id===course.teacher_id)||matchingPlanningTeacher(cleaned.formateur,directory);
+  return {...cleaned,salle:roomName(cleaned.salle),formateur:teacher?splitPlanningTeacherField(teacher.full_name).formateur:cleaned.formateur};
 }
 function applyEpsPlanningDetails(course){
   const subject=String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
@@ -33,6 +52,37 @@ function suggestedPlanningTeacher(name){
   if(!key||key.includes(' ')||!/^\s*(?:madame|monsieur|mme|mlle|melle|mr|m)\.?\s+/i.test(name))return null;
   const matches=teachers.filter(teacher=>teacher.active&&planningTeacherKey(teacher.full_name).split(' ').at(-1)===key);
   return matches.length===1?matches[0]:null;
+}
+function resolvePlanningTeacherNames(items,directory){
+  const newNames=new Map(),batchFullNames=new Map();
+  for(const item of items){
+    const name=cleanPlanningCourseFields(item).formateur,key=planningTeacherKey(name);
+    if(key.includes(' '))batchFullNames.set(key,name);
+  }
+  return items.map(item=>{
+    const cleaned=cleanPlanningCourseFields(item),name=cleaned.formateur,key=planningTeacherKey(name);
+    if(!key||key==='a preciser')return cleaned;
+    const exact=directory.filter(teacher=>planningTeacherKey(teacher.full_name)===key);
+    const active=exact.filter(teacher=>teacher.active);
+    if(active.length>1)throw Error('Plusieurs formateurs correspondent à '+name+'. Corrigez le nom dans l’aperçu.');
+    if(active.length===1)return {...cleaned,formateur:splitPlanningTeacherField(active[0].full_name).formateur};
+    if(exact.length)throw Error('Le formateur '+name+' est retiré du répertoire.');
+    const shortName=!key.includes(' ')&&/^\s*(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)/i.test(name);
+    if(shortName){
+      const candidates=new Map();
+      for(const teacher of directory.filter(teacher=>teacher.active)){
+        const fullKey=planningTeacherKey(teacher.full_name);
+        if(fullKey.includes(' ')&&fullKey.split(' ').at(-1)===key)candidates.set(fullKey,teacher.full_name);
+      }
+      for(const [fullKey,fullName] of batchFullNames){
+        if(fullKey.split(' ').at(-1)===key&&!candidates.has(fullKey))candidates.set(fullKey,fullName);
+      }
+      if(candidates.size>1)throw Error('Nom ambigu pour '+name+'. Choisissez le nom complet dans l’aperçu.');
+      if(candidates.size===1)return {...cleaned,formateur:[...candidates.values()][0]};
+    }
+    if(!newNames.has(key))newNames.set(key,name);
+    return {...cleaned,formateur:newNames.get(key)};
+  });
 }
 
 // Ignorer les cellules vides et les pauses du planning.
@@ -70,7 +120,7 @@ readFile=async files=>{
   for(const file of selected){
     try{
       const rows=await readFileOne(file);
-      pending.push(...rows.map(applyEpsPlanningDetails));
+      pending.push(...rows.map(cleanPlanningCourseFields).map(applyEpsPlanningDetails));
     }catch(error){planningImportFailures.set(file.name,error.message||'Lecture impossible')}
   }
   renderPreview(pending);

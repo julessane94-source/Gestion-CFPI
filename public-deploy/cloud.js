@@ -511,10 +511,7 @@
   window.refreshPlanningForConflicts=async()=>{
     const result=await loadAllPlanningCourses();
     if(result.error)throw result.error;
-    courses=(result.data||[]).map(course=>{
-      const teacher=teachers.find(item=>item.id===course.teacher_id)||matchingPlanningTeacher(course.formateur,teachers);
-      return {...course,salle:roomName(course.salle),formateur:teacher?.full_name||course.formateur};
-    });
+    courses=(result.data||[]).map(course=>planningCourseDisplay(course,teachers));
   };
 
   async function loadSharedPlanning(session) {
@@ -540,10 +537,7 @@
       rooms = uniqueRooms(roomResult.data || []);
       courses = courses.map(course => ({ ...course, salle: roomName(course.salle) }));
       teachers = teacherResult.data || [];
-      courses = courses.map(course=>{
-        const teacher=teachers.find(item=>item.id===course.teacher_id)||matchingPlanningTeacher(course.formateur,teachers);
-        return teacher?{...course,formateur:teacher.full_name}:course;
-      });
+      courses = courses.map(course=>planningCourseDisplay(course,teachers));
       classes = classResult.data || [];
       setRoleView();
       gate.style.display = 'none';
@@ -568,22 +562,25 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
-    items=items.map(applyEpsPlanningDetails).map(item=>{
-      const teacher=matchingPlanningTeacher(item.formateur,teachers);
-      return teacher?{...item,formateur:teacher.full_name}:item;
-    });
+    items=resolvePlanningTeacherNames(items.map(applyEpsPlanningDetails),teachers);
     const knownRooms = [...rooms];
     items = items.map(item => {
       const salle = roomName(item.salle, knownRooms);
       if (roomKey(salle) !== roomKey('À préciser') && !knownRooms.some(room => roomKey(room.name) === roomKey(salle))) knownRooms.push({ name: salle });
       return { ...item, salle };
     });
-    const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(name=>name&&name.toLocaleLowerCase('fr')!=='à préciser'))];
+    const knownTeacherKeys=new Set(teachers.map(teacher=>planningTeacherKey(teacher.full_name)));
+    const teacherNames=[];
+    for(const item of items){
+      const name=String(item.formateur||'').trim(),key=planningTeacherKey(name);
+      if(!key||key==='a preciser'||knownTeacherKeys.has(key))continue;
+      knownTeacherKeys.add(key);teacherNames.push(name);
+    }
     const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
     // Planning imports may mention retired teachers; only insert unknown names.
     // Never set active=true on a conflict, or an archived teacher reappears.
     if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=data||[]}
-    const teacherIdByName=new Map(teachers.map(item=>[item.full_name.trim().toLocaleLowerCase('fr'),item.id]));
+    const teacherIdByName=new Map(teachers.filter(item=>item.active).map(item=>[planningTeacherKey(item.full_name),item.id]));
     if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
     const newRooms = [...new Set(items.map(item => item.salle))]
       .filter(name => roomKey(name)!==roomKey('À préciser')&&!rooms.some(room => roomKey(room.name) === roomKey(name)))
@@ -612,7 +609,7 @@
         if (batchError) throw batchError;
         uploadId = batch.id;
       }
-      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, teacher_id: teacherIdByName.get(String(formateur).trim().toLocaleLowerCase('fr')) || null, filiere, type, upload_id: uploadId }));
+      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, teacher_id: teacherIdByName.get(planningTeacherKey(formateur)) || null, filiere, type, upload_id: uploadId }));
       const { data, error } = await supabaseClient.from('courses').insert(rows)
         .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id');
       if (error) {
