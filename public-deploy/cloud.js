@@ -497,6 +497,18 @@
   $('#myPrintSpace')?.addEventListener('click', openMyPrintSpace);
   $('#manageUsers')?.addEventListener('click', manageUsers);
 
+  async function loadAllPlanningCourses() {
+    const data=[];
+    for(let offset=0;;offset+=500){
+      const page=await supabaseClient.from('courses')
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id')
+        .order('id').range(offset,offset+499);
+      if(page.error)return {data:null,error:page.error};
+      data.push(...(page.data||[]));
+      if(!page.data||page.data.length<500)return {data,error:null};
+    }
+  }
+
   async function loadSharedPlanning(session) {
     if (!session) { cloudLoading = false; return showLogin(); }
     if (loadSharedPromise) return loadSharedPromise;
@@ -508,7 +520,7 @@
         return;
       }
       const [courseResult, roomResult, teacherResult, classResult] = await withTimeout(Promise.all([
-        supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'),
+        loadAllPlanningCourses(),
         supabaseClient.from('rooms').select('id,name,type,capacity').order('name'),
         supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name'),
         supabaseClient.from('classes').select('id,name,active')
@@ -520,6 +532,10 @@
       rooms = uniqueRooms(roomResult.data || []);
       courses = courses.map(course => ({ ...course, salle: roomName(course.salle) }));
       teachers = teacherResult.data || [];
+      courses = courses.map(course=>{
+        const teacher=teachers.find(item=>item.id===course.teacher_id)||matchingPlanningTeacher(course.formateur,teachers);
+        return teacher?{...course,formateur:teacher.full_name}:course;
+      });
       classes = classResult.data || [];
       setRoleView();
       gate.style.display = 'none';
@@ -544,6 +560,10 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
+    items=items.map(item=>{
+      const teacher=matchingPlanningTeacher(item.formateur,teachers);
+      return teacher?{...item,formateur:teacher.full_name}:item;
+    });
     const knownRooms = [...rooms];
     items = items.map(item => {
       const salle = roomName(item.salle, knownRooms);
