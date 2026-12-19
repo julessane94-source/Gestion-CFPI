@@ -562,8 +562,11 @@
       currentDayLabel=day+' '+date.toLocaleDateString('fr-FR',{day:'numeric',month:'long'});
       dayHeader(currentDayLabel);
       lessons.sort((a,b)=>toMin(a.debut)-toMin(b.debut)||toMin(a.fin)-toMin(b.fin));
-      for(const c of lessons)drawCourse(c,c.debut==='08:00'&&c.fin==='12:30'?
-        '08:00–10:00 / 10:30–12:30':c.debut+'–'+c.fin);
+      const clock=minutes=>String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+      for(const c of lessons){
+        const ranges=planningTeachingIntervals(c.debut,c.fin);
+        drawCourse(c,ranges.length>1?ranges.map(([a,b])=>clock(a)+'–'+clock(b)).join(' / '):c.debut+'–'+c.fin);
+      }
       y+=5;
     });
     if(unverified.length){

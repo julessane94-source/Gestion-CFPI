@@ -71,17 +71,28 @@ function planningCoveredSlots(times,from,to){
   return [best.slot];
 }
 function planningCourseSlotGroups(slots){
-  if(slots.length===2){
-    const [a,b]=slots,first=toMin(a.end)-toMin(a.start),second=toMin(b.end)-toMin(b.start);
-    const gap=toMin(b.start)-toMin(a.end),duration=first+second;
-    if(gap>=0&&gap<=30&&(duration===120||duration===240))return [{start:a.start,end:b.end}];
+  const groups=[];
+  for(let i=0;i<slots.length;i++){
+    const a=slots[i],b=slots[i+1];
+    if(b){
+      const first=toMin(a.end)-toMin(a.start),second=toMin(b.end)-toMin(b.start);
+      const gap=toMin(b.start)-toMin(a.end),duration=first+second;
+      if(gap>=0&&gap<=30&&(duration===120||duration===240)){
+        groups.push({start:a.start,end:b.end});i++;continue;
+      }
+    }
+    groups.push({start:a.start,end:a.end});
   }
-  return slots.map(slot=>({start:slot.start,end:slot.end}));
+  return groups;
+}
+function planningTeachingIntervals(start,end){
+  const a=toMin(start),b=toMin(end);
+  // La pause de 10h à 10h30 est exclue des longues plages du matin.
+  if(a===480&&[750,870,990].includes(b))return [[a,600],[630,b]];
+  return [[a,b]];
 }
 function planningTeachingMinutes(start,end){
-  const elapsed=toMin(end)-toMin(start);
-  // Le cours du matin sur deux créneaux comprend la pause de 10h à 10h30.
-  return start==='08:00'&&end==='12:30'?240:elapsed;
+  return planningTeachingIntervals(start,end).reduce((total,[a,b])=>total+b-a,0);
 }
 async function ocrImageRows(file){
   if(!window.Tesseract?.createWorker)throw Error('Le module de reconnaissance d’image est indisponible. Vérifiez la connexion, rechargez la page puis réessayez.');

@@ -477,11 +477,9 @@ function showTeacherHours(){
       if(!groups.has(key))groups.set(key,{name:course.formateur,days:new Map()});
       const days=groups.get(key).days;
       if(!days.has(course.jour))days.set(course.jour,[]);
-      days.get(course.jour).push([start,end]);
+      days.get(course.jour).push(...planningTeachingIntervals(course.debut,course.fin));
     }
     const minutes=intervals=>{
-      const morningBlock=intervals.some(([a,b])=>a===480&&b===750);
-      const breakUsed=intervals.some(([a,b])=>!(a===480&&b===750)&&a<630&&b>600);
       let total=0,lastStart=null,lastEnd=null;
       for(const [start,end] of intervals.sort((a,b)=>a[0]-b[0])){
         if(lastEnd===null||start>lastEnd){
@@ -489,21 +487,26 @@ function showTeacherHours(){
           lastStart=start;lastEnd=end;
         }else lastEnd=Math.max(lastEnd,end);
       }
-      return total+(lastEnd===null?0:lastEnd-lastStart)-(morningBlock&&!breakUsed?30:0);
+      return total+(lastEnd===null?0:lastEnd-lastStart);
     };
+    const within=(intervals,from,to)=>minutes(intervals.map(([a,b])=>[Math.max(a,from),Math.min(b,to)]).filter(([a,b])=>b>a));
     const format=n=>Math.floor(n/60)+' h '+String(n%60).padStart(2,'0');
     const entries=[...groups.values()].map(group=>({
       name:group.name,
-      days:weekdays.map(jour=>minutes(group.days.get(jour)||[]))
-    })).map(entry=>({...entry,total:entry.days.reduce((sum,n)=>sum+n,0)}))
+      days:weekdays.map(jour=>{
+        const intervals=group.days.get(jour)||[];
+        return {total:minutes([...intervals]),morning:within(intervals,480,870),evening:within(intervals,870,990)};
+      })
+    })).map(entry=>({...entry,total:entry.days.reduce((sum,d)=>sum+d.total,0)}))
       .sort((a,b)=>a.name.localeCompare(b.name,'fr'));
-    openModal('<div class="modal-head"><div><h3>Heures par formateur</h3><p class="modal-sub">Total des créneaux planifiés. Les horaires simultanés d’un même formateur sont comptés une seule fois.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+    openModal('<div class="modal-head"><div><h3>Heures par formateur</h3><p class="modal-sub">Matin de 08h à 14h30, soir de 14h30 à 16h30. Les heures simultanées sont comptées une seule fois et la pause de 10h à 10h30 est exclue.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
       '<label class="filter-wrap">Période <select id="teacherHoursDay"><option value="all">Semaine</option>'+
       weekdays.map(jour=>'<option '+(jour===day?'selected':'')+'>'+jour+'</option>').join('')+'</select></label>'+
       (entries.length?'<div class="table-scroll"><table class="preview-table"><thead><tr><th>Formateur</th>'+
-      (day==='all'?weekdays.map(jour=>'<th>'+jour.slice(0,3)+'</th>').join(''):'')+'<th>Total</th></tr></thead><tbody>'+
+      (day==='all'?weekdays.map(jour=>'<th>'+jour.slice(0,3)+'</th>').join(''):'<th>Matin</th><th>Soir</th>')+'<th>Total</th></tr></thead><tbody>'+
       entries.map(entry=>'<tr><td>'+escapeHtml(entry.name)+'</td>'+
-        (day==='all'?entry.days.map(n=>'<td>'+(n?format(n):'—')+'</td>').join(''):'')+
+        (day==='all'?entry.days.map(d=>'<td>'+(d.total?format(d.total)+'<br><small>Matin '+format(d.morning)+' · Soir '+format(d.evening)+'</small>':'—')+'</td>').join(''):
+          '<td>'+format(entry.days[weekdays.indexOf(day)].morning)+'</td><td>'+format(entry.days[weekdays.indexOf(day)].evening)+'</td>')+
         '<td><strong>'+format(entry.total)+'</strong></td></tr>').join('')+'</tbody></table></div>':
       '<div class="modal-note">Aucun cours avec formateur pour cette période.</div>')+
       '<div class="modal-actions"><button class="button button-light" id="closeTeacherHours">Fermer</button></div>');
