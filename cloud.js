@@ -142,6 +142,7 @@
     $('#manageUsers').hidden = !canOversee;
     if (isDirector) $('#manageUsers').lastChild.textContent = 'Répertoire des formateurs';
     $('#manageResources').hidden = !isManager;
+    $('#resetPlatform').hidden = !isManager;
     $('#presenceRequests').hidden = !canOversee;
     $('#myPresence').hidden = canOversee;
     $('#manageScheduleUploads').hidden = !canOversee;
@@ -446,6 +447,51 @@
     $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const name=parts.join(':');if(!kind||!name)return toast('Choisissez un formateur ou une classe.');downloadWeeklyCourses(kind,name);closeModal()}
   }
   $('#downloadWeek')?.addEventListener('click',openWeeklyDownload);
+  function openPlatformReset() {
+    if (currentProfile?.role !== 'chef_travaux') return;
+    openModal('<div class="modal-head"><div><h3>Réinitialiser les données</h3><p class="modal-sub">Cette opération efface les cours, salles, classes et fichiers du dépôt d’impression. Les comptes et le répertoire des formateurs restent en place. Les anciens imports sont marqués comme révoqués.</p></div><button class="close-modal" id="closeModal">×</button></div><div class="error-list">Les données supprimées ne pourront pas être récupérées depuis la plateforme.</div><label class="field"><span>Saisissez RÉINITIALISER pour confirmer</span><input id="resetConfirmation" autocomplete="off"></label><div id="resetResult" aria-live="polite"></div><div class="modal-actions"><button class="button button-light" id="cancelReset">Annuler</button><button class="button button-primary" id="confirmReset" disabled>Réinitialiser les données</button></div>');
+    $('#closeModal').onclick=closeModal;
+    $('#cancelReset').onclick=closeModal;
+    const confirmButton=$('#confirmReset'), input=$('#resetConfirmation'), result=$('#resetResult');
+    input.oninput=()=>{confirmButton.disabled=input.value.trim()!=='RÉINITIALISER'};
+    confirmButton.onclick=async()=>{
+      if(currentProfile?.role!=='chef_travaux'||input.value.trim()!=='RÉINITIALISER')return;
+      confirmButton.disabled=true;
+      input.disabled=true;
+      $('#cancelReset').disabled=true;
+      $('#closeModal').disabled=true;
+      let step='dépôt d’impression';
+      const check=async operation=>{const response=await operation;if(response.error)throw response.error;return response.data};
+      try {
+        result.textContent='Réinitialisation en cours…';
+        while(true){
+          const files=await check(supabaseClient.from('print_submissions').select('id,storage_path').limit(100));
+          if(!files?.length)break;
+          await check(supabaseClient.storage.from('print-submissions').remove(files.map(file=>file.storage_path)));
+          await check(supabaseClient.from('print_submissions').delete().in('id',files.map(file=>file.id)));
+          const remaining=await check(supabaseClient.from('print_submissions').select('id').in('id',files.map(file=>file.id)).limit(1));
+          if(remaining?.length)throw Error('Des fiches du dépôt restent présentes.');
+        }
+        for(const [label,table] of [['cours','courses'],['salles','rooms'],['classes','classes']]){
+          step=label;
+          await check(supabaseClient.from(table).delete().not('id','is',null));
+          const remaining=await check(supabaseClient.from(table).select('id').limit(1));
+          if(remaining?.length)throw Error('Des données restent présentes.');
+        }
+        step='imports';
+        await check(supabaseClient.from('schedule_uploads').update({status:'revoked'}).eq('status','active'));
+        const active=await check(supabaseClient.from('schedule_uploads').select('id').eq('status','active').limit(1));
+        if(active?.length)throw Error('Des imports restent actifs.');
+        courses=[];rooms=[];classes=[];
+        closeModal();render();toast('Données réinitialisées. Les comptes sont conservés.');
+      }catch(error){
+        result.innerHTML='<div class="error-list">Réinitialisation incomplète à l’étape '+escapeHtml(step)+' · '+escapeHtml(error.message||'Erreur inconnue')+'. Certaines données ont pu être supprimées.</div>';
+        input.disabled=false;$('#cancelReset').disabled=false;$('#closeModal').disabled=false;
+        confirmButton.disabled=input.value.trim()!=='RÉINITIALISER';
+      }
+    };
+  }
+  $('#resetPlatform')?.addEventListener('click',openPlatformReset);
   $('#manageScheduleUploads')?.addEventListener('click', openScheduleUploads);
   $('#printInbox')?.addEventListener('click', openPrintInbox);
   $('#myPrintSpace')?.addEventListener('click', openMyPrintSpace);
