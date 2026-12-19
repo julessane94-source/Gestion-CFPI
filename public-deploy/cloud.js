@@ -5,6 +5,7 @@
   let presenceTimer = null;
   let loadSharedPromise = null;
   const announcedPresence = new Set();
+  let presenceReadError = '';
 
   const shell = document.querySelector('.app-shell');
   shell.style.display = 'none';
@@ -188,12 +189,11 @@
     if(currentProfile?.role!=='chef_travaux')throw new Error('Action réservée au chef des travaux.');
     const {data,error}=await supabaseClient.rpc('request_daily_presence');
     if(!error)return Number(data||0);
-    if(!['PGRST202','42883'].includes(error.code)&&error.status!==404)throw new Error(error.message||'Les demandes de présence n’ont pas pu être créées.');
     const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Dakar'})),date=todayLocalDate(),day=weekdays[(now.getDay()+6)%7],minute=now.getHours()*60+now.getMinutes(),teacherByName=new Map(teachers.filter(t=>t.active).map(t=>[t.full_name.trim().toLocaleLowerCase('fr'),t.id]));
     const requests=courses.filter(c=>c.jour===day&&toMin(c.fin)>minute).map(c=>({course_id:c.id,session_date:date,teacher_id:c.teacher_id||teacherByName.get(c.formateur.trim().toLocaleLowerCase('fr'))})).filter(c=>c.teacher_id);
     if(!requests.length)return 0;
     const result=await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true});
-    if(result.error)throw new Error(result.error.message||'Les demandes de présence n’ont pas pu être créées.');
+    if(result.error)throw new Error(`La fonction d’envoi a échoué (${error.message||error.code||'erreur inconnue'}) et l’envoi direct aussi (${result.error.message||'erreur inconnue'}).`);
     return requests.length;
   }
   async function refreshPresenceAlerts(){
@@ -201,7 +201,8 @@
     if(currentProfile.role==='chef_travaux'){await requestUpcomingPresence().catch(error=>console.warn('Demandes de présence indisponibles',error));return}
     if(!currentProfile.teacher_id)return;
     const {data,error}=await supabaseClient.from('presence_confirmations').select('id,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).eq('session_date',todayLocalDate()).eq('status','pending');
-    if(error)return;
+    if(error){const message=error.message||'Erreur de lecture Supabase';if(message!==presenceReadError){presenceReadError=message;toast(`Demandes de présence non chargées : ${message}`)}return}
+    presenceReadError='';
     const pending=data||[];$('#myPresence').textContent=`✓ Confirmer ma présence${pending.length?` (${pending.length})`:''}`;
     const fresh=pending.filter(item=>!announcedPresence.has(item.id));
     fresh.forEach(item=>announcedPresence.add(item.id));
