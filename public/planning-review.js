@@ -34,7 +34,7 @@ function splitPlanningTeacherField(value){
   const first=(room?text.slice(0,room.index):text)
     .split(/\s*[/|,;&+]\s*|\s+\b(?:et|ou)\b\s+/iu)[0].replace(/[\s/|,;:]+$/g,'').trim();
   return {
-    formateur:/^KAMA$/iu.test(first)?'M KAMA':first,
+    formateur:/^(?:KAMA|NDIAYE)$/iu.test(first)?'M '+first.toLocaleUpperCase('fr'):first,
     salle:room?.[0].replace(/SALLE\s*/i,'SALLE ').trim()||''
   };
 }
