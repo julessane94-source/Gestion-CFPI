@@ -71,7 +71,7 @@
   document.querySelector('.top-actions').append(logout);
   logout.addEventListener('click', async () => { await supabaseClient.auth.signOut(); });
 
-  function showLogin(message = '') {
+  function showLogin(message = '', retrySession = null) {
     if (presenceTimer) clearInterval(presenceTimer);
     currentProfile = null;
     shell.style.display = 'none';
@@ -79,8 +79,17 @@
     gate.style.display = 'grid';
     const submit = $('#cloudLoginForm button[type="submit"]');
     if (submit) { submit.disabled = false; submit.textContent = 'Se connecter'; }
-    $('#cloudLoginError').textContent = message;
-    $('#cloudLoginError').hidden = !message;
+    const errorBox = $('#cloudLoginError');
+    errorBox.textContent = message;
+    if (message && retrySession) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'button button-light';
+      retry.textContent = 'Réessayer sans se déconnecter';
+      retry.addEventListener('click', () => loadSharedPlanning(retrySession));
+      errorBox.append(document.createElement('br'), retry);
+    }
+    errorBox.hidden = !message;
   }
 
   function withTimeout(promise, label, milliseconds = 15000) {
@@ -365,8 +374,7 @@
     loadSharedPromise = (async () => { try {
       const { data: profile, error: profileError } = await withTimeout(supabaseClient.from('profiles').select('id,full_name,role,teacher_id').eq('id', session.user.id).single(), 'Lecture du profil');
       if (profileError || !profile) {
-        showLogin(`Connexion établie, mais le profil du compte est introuvable${profileError?.message ? ` : ${profileError.message}` : '.'}`);
-        void supabaseClient.auth.signOut();
+        showLogin(`Connexion établie, mais le profil du compte est introuvable${profileError?.message ? ` : ${profileError.message}` : '.'}`, session);
         return;
       }
       const [courseResult, roomResult, teacherResult, classResult] = await withTimeout(Promise.all([
@@ -376,7 +384,7 @@
         supabaseClient.from('classes').select('id,name,active')
       ]), 'Chargement du planning');
       const failed = [courseResult, roomResult, teacherResult, classResult].find(result => result.error);
-      if (failed) return showLogin(`Connexion établie, mais le planning n’a pas pu être chargé : ${failed.error.message}`);
+      if (failed) return showLogin(`Connexion établie, mais le planning n’a pas pu être chargé : ${failed.error.message}`, session);
       currentProfile = profile;
       courses = courseResult.data || [];
       rooms = roomResult.data || [];
@@ -392,7 +400,7 @@
       presenceTimer=setInterval(()=>withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error)),60000);
     } catch (error) {
       const location = error.stack?.split('\n').slice(1, 3).join(' ').trim();
-      showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}${location ? ` (${location})` : ''}`);
+      showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}${location ? ` (${location})` : ''}`, session);
     } finally {
       cloudLoading = false;
       loadSharedPromise = null;
