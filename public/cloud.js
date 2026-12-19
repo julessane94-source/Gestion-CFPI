@@ -494,7 +494,9 @@
   async function persistSharedCourses(items, { replace = false } = {}) {
     const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(name=>name&&name.toLocaleLowerCase('fr')!=='à préciser'))];
     const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
-    if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name'});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=data||[]}
+    // Planning imports may mention retired teachers; only insert unknown names.
+    // Never set active=true on a conflict, or an archived teacher reappears.
+    if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=data||[]}
     const teacherIdByName=new Map(teachers.map(item=>[item.full_name.trim().toLocaleLowerCase('fr'),item.id]));
     if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
     const newRooms = [...new Set(items.map(item => item.salle))]
