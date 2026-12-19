@@ -223,22 +223,44 @@ renderPreview=list=>{
   });
 };
 
-// La grille horaire peut contenir plusieurs cours pendant la même heure.
+// La grille suit les heures de début et de fin du planning importé.
 const renderHourlyGrid=gridRender;
 gridRender=()=>{
   renderHourlyGrid();
   const grid=$('#scheduleGrid');
   if(!grid||$('#title')?.textContent.trim().startsWith('Salles'))return;
   const day=dayName(selectedDate),chosenClass=$('#classFilter')?.value,query=searchQuery.trim().toLocaleLowerCase('fr');
-  if($('#statusFilter')?.value==='free')return;
-  const rows=coursesVisibleForCurrentUser().filter(c=>c.jour===day&&(!chosenClass||chosenClass==='all'||c.filiere===chosenClass)&&
-    (!query||[c.salle,c.formateur].some(value=>String(value||'').toLocaleLowerCase('fr').includes(query))))
-    .sort((a,b)=>a.debut.localeCompare(b.debut)||a.fin.localeCompare(b.fin));
-  if(!rows.length)return;
-  grid.insertAdjacentHTML('beforeend','<details open style="padding:16px"><summary><strong>Tous les cours du jour · '+rows.length+'</strong></summary>'+
-    '<div class="table-scroll"><table class="preview-table"><thead><tr><th>Horaire</th><th>Cours</th><th>Classe</th><th>Formateur</th><th>Salle</th></tr></thead><tbody>'+
-    rows.map(c=>'<tr>'+[c.debut+'–'+c.fin,c.cours,c.filiere||'—',c.formateur,c.salle].map(value=>'<td>'+escapeHtml(value)+'</td>').join('')+'</tr>').join('')+
-    '</tbody></table></div></details>');
+  const visible=coursesVisibleForCurrentUser();
+  const dayCourses=visible.filter(c=>c.jour===day&&(!chosenClass||chosenClass==='all'||c.filiere===chosenClass));
+  const valid=dayCourses.filter(c=>/^\d{2}:\d{2}$/.test(c.debut)&&/^\d{2}:\d{2}$/.test(c.fin)&&toMin(c.fin)>toMin(c.debut));
+  const defaultBounds=['08:00','10:00','10:30','12:30','14:30','16:30'];
+  const bounds=valid.length?[...new Set(valid.flatMap(c=>[c.debut,c.fin]))].sort():defaultBounds;
+  const slots=bounds.slice(0,-1).map((start,i)=>({start,end:bounds[i+1]}));
+  const hourSelect=$('#hourFilter'),previous=hourSelect.value;
+  hourSelect.innerHTML='<option value="all">Toutes</option>'+slots.map(slot=>'<option value="'+slot.start+'">'+slot.start+'–'+slot.end+'</option>').join('');
+  hourSelect.value=slots.some(slot=>slot.start===previous)?previous:'all';
+  const shownSlots=hourSelect.value==='all'?slots:slots.filter(slot=>slot.start===hourSelect.value);
+  const mode=$('#viewMode').value,status=$('#statusFilter').value;
+  const entities=mode==='rooms'?rooms.map(r=>({name:r.name,sub:r.type,field:'salle'})):
+    teachers.filter(t=>t.active&&(currentProfile?.role!=='formateur'||t.id===currentProfile.teacher_id||
+      (!currentProfile.teacher_id&&t.full_name===currentProfile.full_name)))
+      .map(t=>({name:t.full_name,sub:'Formateur',field:'formateur'}));
+  const cells=entity=>shownSlots.map(slot=>valid.filter(c=>c[entity.field]===entity.name&&
+    toMin(c.debut)<toMin(slot.end)&&toMin(c.fin)>toMin(slot.start)));
+  const rows=entities.filter(e=>e.name.toLocaleLowerCase('fr').includes(query)).map(e=>({entity:e,cells:cells(e)}))
+    .filter(row=>status==='all'||row.cells.some(items=>status==='occupied'?items.length:!items.length));
+  const heading='<thead><tr><th>'+(mode==='rooms'?'SALLE':'FORMATEUR')+'</th>'+
+    shownSlots.map(slot=>'<th>'+slot.start+'–'+slot.end+'</th>').join('')+'</tr></thead>';
+  const body=rows.map(row=>'<tr><td><span class="room-name">'+escapeHtml(row.entity.name)+'</span><span class="room-type">'+escapeHtml(row.entity.sub)+'</span></td>'+
+    row.cells.map(items=>{
+      const shown=status==='all'||(status==='occupied'?items.length:!items.length);
+      if(!shown)return '<td><div class="slot filtered-out">—</div></td>';
+      if(!items.length)return '<td><div class="slot free"><div class="slot-name">Libre</div><div class="slot-meta">Disponible</div></div></td>';
+      return '<td>'+items.map(c=>'<div class="slot occupied"><div class="slot-name">'+escapeHtml(c.cours)+'</div><div class="slot-meta">'+
+        [c.filiere||'Classe à préciser',c.formateur,c.salle,c.debut+'–'+c.fin].filter(Boolean).map(escapeHtml).join(' · ')+'</div></div>').join('')+'</td>';
+    }).join('')+'</tr>').join('');
+  grid.innerHTML='<table class="schedule-grid">'+heading+'<tbody>'+(body||'<tr><td class="empty-state" colspan="'+(shownSlots.length+1)+'">Aucun résultat pour ces filtres.</td></tr>')+'</tbody></table>';
+  $('#resultCount').textContent=rows.length+' '+(mode==='rooms'?'salle(s)':'formateur(s)')+' affiché(s) · '+dayCourses.length+' cours ce jour';
 };
 
 async function refreshConflictState(showDetails=false,conflictDay=dayName(selectedDate)){
