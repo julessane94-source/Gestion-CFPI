@@ -254,13 +254,74 @@ async function refreshConflictState(showDetails=false){
     buttons.forEach(button=>{button.disabled=false;button.textContent='↻ Actualiser'});
   }
 }
-const showConflictDetails=showConflicts;
+const rawPlanningConflicts=conflicts;
+function excludedPlanningConflict(pair){
+  const exempt=course=>{
+    const subject=String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    return /\b(?:eps|informatique)\b/i.test(subject);
+  };
+  return exempt(pair.a)||exempt(pair.b);
+}
+function conflictReviewPair(pair){
+  const token=course=>course.id!=null?'id:'+course.id:JSON.stringify([course.jour,course.debut,course.fin,course.cours,course.filiere,course.salle,course.formateur]);
+  const ordered=[pair.a,pair.b].sort((a,b)=>token(a).localeCompare(token(b)));
+  return {owner:ordered[0],other:ordered[1],key:JSON.stringify(ordered.map(token))};
+}
+const localConflictReviewKey='cfpi-conflict-reviews-v1';
+function localConflictReviews(){
+  try{return JSON.parse(localStorage.getItem(localConflictReviewKey)||'{}')}catch{return {}}
+}
+function conflictReviewStatus(pair){
+  const {owner,other,key}=conflictReviewPair(pair);
+  if(owner.id!=null&&other.id!=null)return owner.conflict_reviews?.[String(other.id)]||'pending';
+  return localConflictReviews()[key]||'pending';
+}
+conflicts=(list=courses)=>rawPlanningConflicts(list).filter(pair=>!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
+async function setConflictReview(pair,decision){
+  const {owner,other,key}=conflictReviewPair(pair);
+  if(window.savePlanningConflictDecision){
+    if(owner.id==null||other.id==null)throw Error('Enregistrez d’abord les deux cours.');
+    await window.savePlanningConflictDecision(owner.id,other.id,decision);
+  }else{
+    const saved=localConflictReviews();
+    if(decision==='pending')delete saved[key];else saved[key]=decision;
+    localStorage.setItem(localConflictReviewKey,JSON.stringify(saved));
+  }
+}
 showConflicts=()=>{
-  showConflictDetails();
-  const close=$('#closeConflicts');
-  if(!close)return;
-  close.insertAdjacentHTML('beforebegin','<button class="button button-light" data-refresh-conflicts>↻ Actualiser</button>');
-  close.previousElementSibling.onclick=()=>refreshConflictState(true);
+  const pairs=rawPlanningConflicts(courses).filter(pair=>!excludedPlanningConflict(pair));
+  const active=pairs.filter(pair=>conflictReviewStatus(pair)==='pending');
+  const reviewed=pairs.filter(pair=>conflictReviewStatus(pair)!=='pending');
+  const all=[...active,...reviewed];
+  const canReview=!currentProfile||currentProfile.role==='chef_travaux';
+  const row=(pair,index)=>{
+    const state=conflictReviewStatus(pair);
+    const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:''].filter(Boolean);
+    return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.jour)+' · '+
+      escapeHtml(pair.a.debut>pair.b.debut?pair.a.debut:pair.b.debut)+'–'+escapeHtml(pair.a.fin<pair.b.fin?pair.a.fin:pair.b.fin)+'</strong><br>'+
+      escapeHtml(pair.a.cours)+' ('+escapeHtml(pair.a.filiere||'—')+') / '+escapeHtml(pair.b.cours)+' ('+escapeHtml(pair.b.filiere||'—')+')<br>'+
+      reasons.map(escapeHtml).join(' · ')+(canReview?'<br><label>Décision <select data-conflict-decision="'+index+'">'+
+      [['pending','À régler'],['ignored','Ignoré'],['normal','Normal']].map(([value,label])=>'<option value="'+value+'" '+(value===state?'selected':'')+'>'+label+'</option>').join('')+
+      '</select></label>':'')+'</div>';
+  };
+  openModal('<div class="modal-head"><div><h3>Points de vigilance</h3><p class="modal-sub">'+active.length+
+    ' chevauchement(s) à régler. EPS et Informatique sont exclus du calcul.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+    (active.length?active.map(row).join(''):'<div class="modal-note">Aucun chevauchement à régler.</div>')+
+    (reviewed.length?'<details><summary>Décisions enregistrées · '+reviewed.length+'</summary>'+reviewed.map((pair,i)=>row(pair,active.length+i)).join('')+'</details>':'')+
+    '<div class="modal-actions"><button class="button button-light" data-refresh-conflicts>↻ Actualiser</button><button class="button button-light" id="closeConflicts">Fermer</button></div>');
+  $('#closeConflicts').onclick=closeModal;
+  $('#closeModal').onclick=closeModal;
+  $('#modal [data-refresh-conflicts]').onclick=()=>refreshConflictState(true);
+  document.querySelectorAll('[data-conflict-decision]').forEach(select=>select.onchange=async()=>{
+    select.disabled=true;
+    try{
+      await setConflictReview(all[Number(select.dataset.conflictDecision)],select.value);
+      render();showConflicts();
+    }catch(error){
+      select.value=conflictReviewStatus(all[Number(select.dataset.conflictDecision)]);
+      select.disabled=false;toast('Décision non enregistrée · '+(error.message||'Réessayez.'));
+    }
+  });
 };
 const conflictDetailsButton=$('#seeConflicts');
 if(conflictDetailsButton){

@@ -497,12 +497,14 @@
   $('#myPrintSpace')?.addEventListener('click', openMyPrintSpace);
   $('#manageUsers')?.addEventListener('click', manageUsers);
 
-  async function loadAllPlanningCourses() {
+  async function loadAllPlanningCourses(includeReviews=true) {
     const data=[];
+    window.conflictReviewsAvailable=includeReviews;
     for(let offset=0;;offset+=500){
       const page=await supabaseClient.from('courses')
-        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id')
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'+(includeReviews?',conflict_reviews':''))
         .order('id').range(offset,offset+499);
+      if(includeReviews&&page.error&&['42703','PGRST204'].includes(page.error.code))return loadAllPlanningCourses(false);
       if(page.error)return {data:null,error:page.error};
       data.push(...(page.data||[]));
       if(!page.data||page.data.length<500)return {data,error:null};
@@ -512,6 +514,17 @@
     const result=await loadAllPlanningCourses();
     if(result.error)throw result.error;
     courses=(result.data||[]).map(course=>planningCourseDisplay(course,teachers));
+  };
+  window.savePlanningConflictDecision=async(ownerId,otherId,decision)=>{
+    if(!window.conflictReviewsAvailable)throw Error('La migration conflict-reviews.sql doit être appliquée dans Supabase.');
+    const {data:row,error:readError}=await supabaseClient.from('courses').select('conflict_reviews').eq('id',ownerId).single();
+    if(readError)throw readError;
+    const reviews={...(row.conflict_reviews||{})};
+    if(decision==='pending')delete reviews[String(otherId)];else reviews[String(otherId)]=decision;
+    const {data,error}=await supabaseClient.from('courses').update({conflict_reviews:reviews}).eq('id',ownerId).select('id,conflict_reviews').single();
+    if(error)throw error;
+    const local=courses.find(course=>String(course.id)===String(data.id));
+    if(local)local.conflict_reviews=data.conflict_reviews;
   };
 
   async function loadSharedPlanning(session) {
