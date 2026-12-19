@@ -94,7 +94,8 @@
   function setRoleView() {
     const isManager = currentProfile.role === 'chef_travaux';
     $('#sampleBtn').hidden = !isManager;
-    $('#downloadWeek').textContent = isManager ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
+    const downloadButton = $('#downloadWeek');
+    if (downloadButton) downloadButton.textContent = isManager ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
     $('#manageUsers').hidden = !isManager;
@@ -107,17 +108,19 @@
     logout.hidden = false;
     const name = document.querySelector('.user-profile strong');
     const role = document.querySelector('.user-profile small');
-    name.textContent = currentProfile.full_name;
-    role.textContent = isManager ? 'Chef des travaux' : 'Formateur';
+    if (name) name.textContent = currentProfile.full_name || 'Utilisateur';
+    if (role) role.textContent = isManager ? 'Chef des travaux' : 'Formateur';
     if (!isManager) {
-      $('#viewMode').value = 'teachers';
-      $('#viewMode').disabled = true;
-      $('#search').value = currentProfile.full_name;
+      const viewMode = $('#viewMode'), search = $('#search');
+      if (viewMode) { viewMode.value = 'teachers'; viewMode.disabled = true; }
+      if (search) search.value = currentProfile.full_name || '';
       searchQuery = currentProfile.full_name;
-      $('.stats').children[0].hidden = true;
+      const stats = $('.stats');
+      if (stats?.children[0]) stats.children[0].hidden = true;
     } else {
-      $('#viewMode').disabled = false;
-      $('.stats').children[0].hidden = false;
+      const viewMode = $('#viewMode'), stats = $('.stats');
+      if (viewMode) viewMode.disabled = false;
+      if (stats?.children[0]) stats.children[0].hidden = false;
     }
   }
 
@@ -388,7 +391,8 @@
       void withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error));
       presenceTimer=setInterval(()=>withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error)),60000);
     } catch (error) {
-      showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}`);
+      const location = error.stack?.split('\n').slice(1, 3).join(' ').trim();
+      showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}${location ? ` (${location})` : ''}`);
     } finally {
       cloudLoading = false;
       loadSharedPromise = null;
