@@ -146,6 +146,7 @@
     $('#presenceRequests').hidden = !canOversee;
     $('#myPresence').hidden = canOversee;
     $('#manageScheduleUploads').hidden = !canOversee;
+    if (hoursReviewButton) hoursReviewButton.hidden = !isManager;
     $('#printInbox').hidden = !canOversee;
     if (isDirector) { $('#manageScheduleUploads').lastChild.textContent = 'Historique des imports'; $('#printInbox').lastChild.textContent = 'Dépôts des formateurs'; }
     $('#myPrintSpace').hidden = canOversee;
@@ -169,6 +170,65 @@
       if (stats?.children[0]) stats.children[0].hidden = false;
       if (isManager) $('#manageUsers').lastChild.textContent = 'Gestion des utilisateurs';
     }
+  }
+
+  const hoursReviewButton=document.createElement('button');
+  hoursReviewButton.className='nav';
+  hoursReviewButton.hidden=true;
+  hoursReviewButton.innerHTML='<span class="nav-icon">◷</span>Vérifier les créneaux';
+  $('#manageScheduleUploads').insertAdjacentElement('afterend',hoursReviewButton);
+  hoursReviewButton.onclick=openHoursReview;
+
+  function openHoursReview(){
+    if(currentProfile?.role!=='chef_travaux')return;
+    const slots=[['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']];
+    const standard=new Set(slots.map(slot=>slot.join('|')));
+    const entries=courses.filter(c=>c.id!=null&&!standard.has([normalizeTime(c.debut),normalizeTime(c.fin)].join('|')));
+    const choices=new Map();
+    const draw=()=>{
+      const teacher=$('#hoursTeacherFilter')?.value||'all';
+      const day=$('#hoursDayFilter')?.value||'all';
+      const names=[...new Set(entries.map(c=>c.formateur).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+      const filtered=entries.filter(c=>(teacher==='all'||c.formateur===teacher)&&(day==='all'||c.jour===day));
+      openModal('<div class="modal-head"><div><h3>Vérifier les créneaux</h3><p class="modal-sub">'+entries.length+
+        ' cours hors des quatre créneaux habituels. Choisissez le bon horaire d’après le planning source. Les lignes sans choix restent inchangées.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+        '<div class="schedule-actions"><label class="filter-wrap">Formateur <select id="hoursTeacherFilter"><option value="all">Tous</option>'+
+        names.map(n=>'<option value="'+escapeHtml(n)+'" '+(teacher===n?'selected':'')+'>'+escapeHtml(n)+'</option>').join('')+'</select></label>'+
+        '<label class="filter-wrap">Jour <select id="hoursDayFilter"><option value="all">Tous</option>'+
+        weekdays.map(d=>'<option '+(day===d?'selected':'')+'>'+d+'</option>').join('')+'</select></label></div>'+
+        '<div id="hoursReviewList" class="user-admin-list">'+filtered.map(c=>'<div class="user-admin-row"><span><strong>'+
+          escapeHtml(c.jour+' · '+c.debut+'–'+c.fin)+'</strong><small>'+escapeHtml([c.formateur||'Sans formateur',c.filiere,c.cours,c.salle].filter(Boolean).join(' · '))+
+          '</small></span><select aria-label="Nouveau créneau" data-hours-id="'+c.id+'"><option value="">Conserver</option>'+
+          slots.map(s=>'<option value="'+s.join('|')+'" '+(choices.get(String(c.id))===s.join('|')?'selected':'')+'>'+s.join('–')+'</option>').join('')+
+          '</select></div>').join('')+'</div><div id="hoursReviewMessage" aria-live="polite"></div>'+
+        '<div class="modal-actions"><button class="button button-light" id="cancelHoursReview">Fermer</button><button class="button button-primary" id="saveHoursReview">Enregistrer les choix</button></div>');
+      $('#closeModal').onclick=closeModal;$('#cancelHoursReview').onclick=closeModal;
+      $('#hoursTeacherFilter').onchange=draw;$('#hoursDayFilter').onchange=draw;
+      document.querySelectorAll('[data-hours-id]').forEach(select=>select.onchange=()=>{
+        if(select.value)choices.set(select.dataset.hoursId,select.value);else choices.delete(select.dataset.hoursId);
+      });
+      $('#saveHoursReview').onclick=async()=>{
+        if(!choices.size){$('#hoursReviewMessage').textContent='Aucun changement sélectionné.';return}
+        const button=$('#saveHoursReview');button.disabled=true;
+        let saved=0,failed=0;
+        for(const [id,slot] of [...choices]){
+          const course=entries.find(c=>String(c.id)===id);
+          if(!course){failed++;continue}
+          const [debut,fin]=slot.split('|');
+          try{
+            const {data,error}=await supabaseClient.from('courses').update({debut,fin})
+              .eq('id',id).eq('debut',course.debut).eq('fin',course.fin).select('id').maybeSingle();
+            if(error||!data){failed++;continue}
+            course.debut=debut;course.fin=fin;choices.delete(id);saved++;
+            entries.splice(entries.indexOf(course),1);
+          }catch(error){failed++}
+        }
+        render();button.disabled=false;
+        if(!failed){closeModal();toast(saved+' créneau(x) corrigé(s).');return}
+        $('#hoursReviewMessage').textContent=saved+' enregistré(s), '+failed+' non enregistré(s). Actualisez le planning avant de réessayer.';
+      };
+    };
+    draw();
   }
 
   async function manageUsers() {
