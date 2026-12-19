@@ -80,6 +80,37 @@ Deno.serve(async request => {
       if (error) return respond({ error: error.code === '23505' ? 'Ce formateur existe déjà.' : 'Impossible d’ajouter ce formateur.' }, 400);
       return respond({ teacher: data }, 201);
     }
+    if (body.action === 'edit_teacher') {
+      const teacherId = String(body.teacher_id || '');
+      const fullName = String(body.full_name || '').trim().replace(/\s+/g, ' ');
+      if (!teacherId || fullName.length < 2 || fullName.length > 120) return respond({ error: 'Saisissez un nom complet valide.' }, 400);
+      const { data: teacher, error: teacherReadError } = await admin.from('teachers').select('id,full_name,user_id,active').eq('id', teacherId).single();
+      if (teacherReadError || !teacher || !teacher.active) return respond({ error: 'Formateur actif introuvable.' }, 404);
+      const oldName = teacher.full_name;
+      const { error: teacherUpdateError } = await admin.from('teachers').update({ full_name: fullName }).eq('id', teacherId);
+      if (teacherUpdateError) return respond({ error: teacherUpdateError.code === '23505' ? 'Un formateur porte déjà ce nom.' : 'Impossible de modifier le formateur.' }, 400);
+      const { data: changedCourses, error: coursesError } = await admin.from('courses').update({ formateur: fullName }).eq('formateur', oldName).select('id');
+      if (coursesError) {
+        await admin.from('teachers').update({ full_name: oldName }).eq('id', teacherId);
+        return respond({ error: 'Le répertoire a refusé la mise à jour des cours. Aucun changement n’a été conservé.' }, 500);
+      }
+      if (teacher.user_id) {
+        const { error: profileError } = await admin.from('profiles').update({ full_name: fullName }).eq('id', teacher.user_id);
+        if (profileError) {
+          if (changedCourses?.length) await admin.from('courses').update({ formateur: oldName }).in('id', changedCourses.map(course => course.id));
+          await admin.from('teachers').update({ full_name: oldName }).eq('id', teacherId);
+          return respond({ error: 'Impossible de synchroniser le nom avec le compte du formateur. La modification a été annulée.' }, 500);
+        }
+        const { error: authError } = await admin.auth.admin.updateUserById(teacher.user_id, { user_metadata: { full_name: fullName } });
+        if (authError) {
+          if (changedCourses?.length) await admin.from('courses').update({ formateur: oldName }).in('id', changedCourses.map(course => course.id));
+          await admin.from('teachers').update({ full_name: oldName }).eq('id', teacherId);
+          await admin.from('profiles').update({ full_name: oldName }).eq('id', teacher.user_id);
+          return respond({ error: 'Impossible de synchroniser le nom avec le compte du formateur. La modification a été annulée.' }, 500);
+        }
+      }
+      return respond({ teacher: { id: teacherId, full_name: fullName } });
+    }
     if (body.action === 'remove_teacher') {
       const teacherId = String(body.teacher_id || '');
       const { data: teacher } = await admin.from('teachers').select('id,user_id').eq('id', teacherId).single();

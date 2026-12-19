@@ -65,6 +65,33 @@
     }
   });
 
+  const changePassword = document.createElement('button');
+  changePassword.id = 'changePassword';
+  changePassword.className = 'button button-light cloud-logout cloud-password';
+  changePassword.textContent = 'Mon mot de passe';
+  changePassword.hidden = true;
+  document.querySelector('.top-actions').append(changePassword);
+  changePassword.addEventListener('click', openPasswordChange);
+
+  function openPasswordChange() {
+    openModal(`<div class="modal-head"><div><h3>Modifier mon mot de passe</h3><p class="modal-sub">Choisissez un nouveau mot de passe d’au moins 8 caractères.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="passwordChangeForm" class="form-grid"><div class="field full"><label>Nouveau mot de passe</label><input name="password" type="password" autocomplete="new-password" minlength="8" required></div><div class="field full"><label>Confirmer le nouveau mot de passe</label><input name="confirm" type="password" autocomplete="new-password" minlength="8" required></div><div id="passwordChangeError" class="field full"></div><div class="modal-actions field full"><button class="button button-primary" type="submit">Enregistrer le mot de passe</button></div></form>`);
+    $('#closeModal').onclick = closeModal;
+    $('#passwordChangeForm').onsubmit = async event => {
+      event.preventDefault();
+      const form = event.currentTarget, values = Object.fromEntries(new FormData(form)), button = form.querySelector('button[type="submit"]'), errorBox = $('#passwordChangeError');
+      errorBox.innerHTML = '';
+      if (values.password !== values.confirm) { errorBox.innerHTML = '<div class="error-list">Les deux mots de passe ne correspondent pas.</div>'; return; }
+      button.disabled = true; button.textContent = 'Enregistrement…';
+      try {
+        const { error } = await supabaseClient.auth.updateUser({ password: values.password });
+        if (error) throw error;
+        form.reset(); closeModal(); toast('Mot de passe modifié avec succès');
+      } catch (error) {
+        errorBox.innerHTML = `<div class="error-list">${escapeHtml(error.message || 'Modification impossible. Reconnectez-vous puis réessayez.')}</div>`;
+      } finally { button.disabled = false; button.textContent = 'Enregistrer le mot de passe'; }
+    };
+  }
+
   const logout = document.createElement('button');
   logout.id = 'cloudLogout';
   logout.className = 'button button-light cloud-logout';
@@ -78,6 +105,7 @@
     currentProfile = null;
     shell.style.display = 'none';
     logout.hidden = true;
+    changePassword.hidden = true;
     gate.style.display = 'grid';
     const submit = $('#cloudLoginForm button[type="submit"]');
     if (submit) { submit.disabled = false; submit.textContent = 'Se connecter'; }
@@ -117,6 +145,7 @@
     $('#printInbox').hidden = !isManager;
     $('#myPrintSpace').hidden = isManager;
     logout.hidden = false;
+    changePassword.hidden = false;
     const name = document.querySelector('.user-profile strong');
     const role = document.querySelector('.user-profile small');
     if (name) name.textContent = currentProfile.full_name || 'Utilisateur';
@@ -145,7 +174,8 @@
       const available = users.filter(user => user.active && !user.user_id);
       $('#teacherChoice').innerHTML = available.map(user => `<option value="${user.id}">${escapeHtml(user.full_name)}</option>`).join('') || '<option value="">Ajoutez d’abord un formateur sans compte</option>';
       $('#teacherAccountForm button[type="submit"]').disabled = !available.length;
-      result.innerHTML = `<h4>Répertoire des formateurs <span>${users.filter(user=>user.active).length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${user.active ? (user.email ? `Compte : ${escapeHtml(user.email)}` : 'Aucun compte affecté') : 'Retiré du répertoire'}</small></span>${user.active ? `<button class="button button-light" data-remove-teacher="${user.id}">Retirer</button>` : ''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun formateur pour le moment.</p>'}`;
+      result.innerHTML = `<h4>Répertoire des formateurs <span>${users.filter(user=>user.active).length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${user.active ? (user.email ? `Compte : ${escapeHtml(user.email)}` : 'Aucun compte affecté') : 'Retiré du répertoire'}</small></span>${user.active ? `<button class="button button-light" data-edit-teacher="${user.id}">Modifier</button><button class="button button-light" data-remove-teacher="${user.id}">Retirer</button>` : ''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun formateur pour le moment.</p>'}`;
+      result.querySelectorAll('[data-edit-teacher]').forEach(button=>button.onclick=()=>{const user=users.find(item=>item.id===button.dataset.editTeacher);openModal(`<div class="modal-head"><div><h3>Modifier le formateur</h3><p class="modal-sub">La modification sera appliquée à son compte et à ses cours enregistrés.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="editTeacherForm"><div class="field"><label>Nom complet</label><input name="full_name" required maxlength="120" minlength="2" value="${escapeHtml(user.full_name)}"></div><div id="editTeacherError" style="margin-top:10px"></div><div class="modal-actions"><button class="button button-light" type="button" id="cancelTeacherEdit">Annuler</button><button class="button button-primary" type="submit">Enregistrer</button></div></form>`);$('#closeModal').onclick=closeModal;$('#cancelTeacherEdit').onclick=closeModal;$('#editTeacherForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,submit=form.querySelector('button[type="submit"]'),full_name=new FormData(form).get('full_name').trim();submit.disabled=true;try{await run('edit_teacher',{teacher_id:user.id,full_name});closeModal();await refresh();toast('Formateur modifié')}catch(error){$('#editTeacherError').innerHTML=`<div class="error-list">${escapeHtml(error.message)}</div>`}finally{submit.disabled=false}}});
       result.querySelectorAll('[data-remove-teacher]').forEach(button=>button.onclick=async()=>{const user=users.find(item=>item.id===button.dataset.removeTeacher);if(!confirm(`Retirer ${user.full_name} du répertoire ? Son planning historique reste conservé.`))return;try{await run('remove_teacher',{teacher_id:user.id});await refresh()}catch(error){toast(error.message)}});
     };
     const run = async (action, payload = {}) => {

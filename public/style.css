@@ -17,3 +17,5 @@
 }
 @media(max-width:380px){.sidebar .nav,.sidebar .nav.active{min-width:56px;padding-inline:4px;font-size:8px!important}.stats{grid-template-columns:1fr}.stat-card{min-height:90px}.heading-actions{grid-template-columns:1fr}.top-actions{gap:6px}}
 [hidden]{display:none!important}
+
+@media(max-width:680px){.cloud-password{font-size:8px;padding:0 6px}}
