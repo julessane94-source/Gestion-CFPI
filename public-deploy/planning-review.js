@@ -23,6 +23,11 @@ function matchingPlanningTeacher(name,directory){
   const matches=directory.filter(teacher=>teacher.active&&planningTeacherKey(teacher.full_name)===key);
   return matches.length===1?matches[0]:null;
 }
+function applyEpsPlanningDetails(course){
+  const subject=String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+  if(!/^(?:m[o0]?\d{1,3}\s*[:—–-]?\s*)?eps\b/i.test(subject))return course;
+  return {...course,salle:'Terrain',formateur:'M BASS',type:'Pratique'};
+}
 function suggestedPlanningTeacher(name){
   const key=planningTeacherKey(name);
   if(!key||key.includes(' ')||!/^\s*(?:madame|monsieur|mme|mlle|melle|mr|m)\.?\s+/i.test(name))return null;
@@ -65,7 +70,7 @@ readFile=async files=>{
   for(const file of selected){
     try{
       const rows=await readFileOne(file);
-      pending.push(...rows);
+      pending.push(...rows.map(applyEpsPlanningDetails));
     }catch(error){planningImportFailures.set(file.name,error.message||'Lecture impossible')}
   }
   renderPreview(pending);

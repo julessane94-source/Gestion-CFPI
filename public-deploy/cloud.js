@@ -568,7 +568,7 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
-    items=items.map(item=>{
+    items=items.map(applyEpsPlanningDetails).map(item=>{
       const teacher=matchingPlanningTeacher(item.formateur,teachers);
       return teacher?{...item,formateur:teacher.full_name}:item;
     });
