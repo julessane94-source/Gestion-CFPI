@@ -47,11 +47,39 @@ function cleanPlanningCourseFields(course){
   const subjectLabel=isPlanningSubjectLabel(split.formateur)||/^(?:à préciser|non renseigné|inconnu|[-—])$/i.test(split.formateur);
   return {...course,formateur:subjectLabel?'':split.formateur,salle:missingRoom&&split.salle?split.salle:course.salle};
 }
+function planningNameDistance(a,b){
+  let previous=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){
+    const current=[i];
+    for(let j=1;j<=b.length;j++)current[j]=Math.min(current[j-1]+1,previous[j]+1,previous[j-1]+(a[i-1]===b[j-1]?0:1));
+    previous=current;
+  }
+  return previous[b.length];
+}
+function closePlanningTeacher(name,directory){
+  const key=planningTeacherKey(name),words=key.split(' ');
+  if(!key||words.some(word=>word.length<4))return null;
+  const candidates=[];
+  for(const teacher of directory){
+    if(!teacher.active||!compatiblePlanningTeachers(name,teacher.full_name))continue;
+    const full=planningTeacherKey(teacher.full_name).split(' ');
+    const target=words.length===1?[full.at(-1)]:full;
+    if(target.length!==words.length)continue;
+    const distance=words.reduce((sum,word,i)=>sum+planningNameDistance(word,target[i]||''),0);
+    const limit=key.length>=7&&words.length>1?2:1;
+    if(distance>0&&distance<=limit)candidates.push({teacher,distance});
+  }
+  if(!candidates.length)return null;
+  const best=Math.min(...candidates.map(item=>item.distance));
+  const winners=candidates.filter(item=>item.distance===best).map(item=>item.teacher);
+  const identities=new Set(winners.map(teacher=>planningTeacherKey(teacher.full_name)));
+  return identities.size===1?preferredPlanningTeacher(winners):null;
+}
 function matchingPlanningTeacher(name,directory){
   const key=planningTeacherKey(name);
   if(!key||key==='a preciser'||isPlanningSubjectLabel(name))return null;
   const matches=directory.filter(teacher=>teacher.active&&planningTeacherKey(teacher.full_name)===key&&compatiblePlanningTeachers(name,teacher.full_name));
-  return preferredPlanningTeacher(matches);
+  return matches.length?preferredPlanningTeacher(matches):closePlanningTeacher(name,directory);
 }
 function preferredPlanningTeacher(matches){
   if(matches.length<2)return matches[0]||null;
@@ -92,6 +120,8 @@ function resolvePlanningTeacherNames(items,directory){
     if(active.length&&!preferred)return cleaned;
     if(preferred)return {...cleaned,formateur:splitPlanningTeacherField(preferred.full_name).formateur};
     if(exact.length)return cleaned;
+    const close=closePlanningTeacher(name,directory);
+    if(close)return {...cleaned,formateur:splitPlanningTeacherField(close.full_name).formateur};
     const shortName=!key.includes(' ')&&/^\s*(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)/i.test(name);
     if(shortName){
       const candidates=new Map();
