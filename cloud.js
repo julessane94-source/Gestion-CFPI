@@ -484,17 +484,108 @@
     show(data || []);
   }
 
-  function downloadWeeklyCourses(kind,name){
+  function downloadTeacherWeek(name,rows,monday,Pdf){
+    const doc=new Pdf({orientation:'portrait',unit:'mm',format:'a4'});
+    const left=12,widths=[34,66,46,40],bottom=281;
+    const logo=document.querySelector('.brand-logo');
+    let logoData=null;
+    if(logo?.complete&&logo.naturalWidth)try{
+      const canvas=document.createElement('canvas');canvas.width=logo.naturalWidth;canvas.height=logo.naturalHeight;
+      canvas.getContext('2d').drawImage(logo,0,0);logoData=canvas.toDataURL('image/png');
+    }catch(error){console.warn('Logo CFPI non ajouté au PDF',error)}
+    const header=()=>{
+      let x=left;
+      if(logoData)try{const w=Math.min(15,20*logo.naturalWidth/logo.naturalHeight);doc.addImage(logoData,'PNG',left,6,w,20);x+=w+4}catch(error){console.warn(error)}
+      doc.setTextColor(29,41,39);doc.setFont('helvetica','bold');doc.setFontSize(14);
+      doc.text('Emploi du temps du formateur',x,13);
+      doc.setFont('helvetica','normal');doc.setFontSize(10);
+      doc.text(name,x,20);doc.text('Semaine du '+fmtDate(monday),x,26);
+    };
+    const unique=new Map();
+    for(const c of rows){
+      const item={...c,jour:canonicalDay(String(c.jour||''))||c.jour,
+        debut:normalizeTime(c.debut)||c.debut,fin:normalizeTime(c.fin)||c.fin};
+      const signature=JSON.stringify([item.jour,item.debut,item.fin,item.cours,item.filiere,item.salle]);
+      if(!unique.has(signature))unique.set(signature,item);
+    }
+    const grouped=new Map(),unverified=[];
+    for(const c of unique.values()){
+      if(!weekdays.includes(c.jour)||!/^\d{2}:\d{2}$/.test(c.debut||'')||!/^\d{2}:\d{2}$/.test(c.fin||'')||toMin(c.fin)<=toMin(c.debut)){
+        unverified.push(c);continue;
+      }
+      if(!grouped.has(c.jour))grouped.set(c.jour,[]);
+      grouped.get(c.jour).push(c);
+    }
+    let y=34,currentDayLabel='';header();
+    const nextPage=()=>{doc.addPage();header();y=34};
+    const dayHeader=(label)=>{
+      if(y+23>bottom)nextPage();
+      doc.setFillColor(220,239,229);doc.rect(left,y,186,8,'F');
+      doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(20,74,53);
+      doc.text(label,left+2,y+5.5);y+=8;
+      tableHeader();
+    };
+    const tableHeader=()=>{
+      doc.setFillColor(239,244,241);doc.rect(left,y,186,7,'F');
+      doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(37,48,43);
+      let x=left;['Horaire','Cours','Classe','Salle'].forEach((label,i)=>{doc.text(label,x+2,y+4.8);x+=widths[i]});
+      y+=7;doc.setFont('helvetica','normal');doc.setFontSize(9);
+    };
+    const drawCourse=(c,label)=>{
+      doc.setFont('helvetica','normal');doc.setFontSize(9);
+      const values=[label,c.cours||'À préciser',c.filiere||'À préciser',c.salle||'À préciser'];
+      const lines=values.map((value,i)=>doc.splitTextToSize(String(value),widths[i]-4));
+      const count=Math.max(...lines.map(part=>part.length));
+      for(let offset=0;offset<count;offset+=35){
+        const length=Math.min(35,count-offset),height=Math.max(9,length*4+3);
+        if(y+height>bottom){nextPage();dayHeader(currentDayLabel+' (suite)')}
+        doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(29,41,39);doc.setDrawColor(205,216,209);
+        let x=left;
+        lines.forEach((part,i)=>{
+          doc.rect(x,y,widths[i],height);
+          const section=part.slice(offset,offset+length);
+          if(section.length)doc.text(section,x+2,y+4.5,{lineHeightFactor:1.2});
+          x+=widths[i];
+        });
+        y+=height;
+      }
+    };
+    weekdays.forEach((day,i)=>{
+      const lessons=grouped.get(day);if(!lessons?.length)return;
+      const date=new Date(monday);date.setDate(monday.getDate()+i);
+      currentDayLabel=day+' '+date.toLocaleDateString('fr-FR',{day:'numeric',month:'long'});
+      dayHeader(currentDayLabel);
+      lessons.sort((a,b)=>toMin(a.debut)-toMin(b.debut)||toMin(a.fin)-toMin(b.fin));
+      for(const c of lessons)drawCourse(c,c.debut+'–'+c.fin);
+      y+=5;
+    });
+    if(unverified.length){
+      currentDayLabel='Horaires à vérifier';dayHeader(currentDayLabel);
+      for(const c of unverified)drawCourse(c,[c.jour,c.debut,c.fin].filter(Boolean).join(' '));
+    }
+    const safeName=name.normalize('NFKD').replace(/[^a-zA-Z0-9-]+/g,'-').replace(/^-|-$/g,'');
+    doc.save('emploi-formateur-'+safeName+'-'+key(monday)+'.pdf');
+  }
+
+  function downloadWeeklyCourses(kind,name,selectedTeacherId=null){
     const monday=new Date(selectedDate);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
-    const teacherId=kind==='teacher'?(currentProfile?.role==='formateur'?currentProfile.teacher_id:teachers.find(t=>t.full_name===name)?.id):null;
+    const teacherId=kind==='teacher'?(currentProfile?.role==='formateur'?currentProfile.teacher_id:selectedTeacherId||teachers.find(t=>t.full_name===name)?.id):null;
+    const teacherName=(teacherId!=null?teachers.find(t=>String(t.id)===String(teacherId))?.full_name:null)||name;
+    const matchesTeacher=c=>{
+      if(c.teacher_id!=null&&teacherId!=null)return String(c.teacher_id)===String(teacherId);
+      if(c.teacher_id!=null)return false;
+      const match=matchingPlanningTeacher(c.formateur,teachers);
+      if(teacherId!=null&&match)return String(match.id)===String(teacherId);
+      return !!planningTeacherKey(c.formateur)&&planningTeacherKey(c.formateur)===planningTeacherKey(teacherName)&&compatiblePlanningTeachers(c.formateur,teacherName);
+    };
     const normalized=name.trim().toLocaleLowerCase('fr');
-    const rows=courses.filter(c=>kind==='teacher'?
-      (teacherId?c.teacher_id===teacherId||(!c.teacher_id&&c.formateur?.trim().toLocaleLowerCase('fr')===normalized):c.formateur?.trim().toLocaleLowerCase('fr')===normalized):
+    const rows=courses.filter(c=>kind==='teacher'?matchesTeacher(c):
       c.filiere?.trim().toLocaleLowerCase('fr')===normalized)
       .map(c=>({...c,jour:canonicalDay(String(c.jour||''))||c.jour,
         debut:normalizeTime(c.debut)||c.debut,fin:normalizeTime(c.fin)||c.fin}));
     if(!rows.length){toast('Aucun cours planifié pour ce choix.');return}
     const Pdf=window.jspdf?.jsPDF;if(!Pdf){toast('Le module PDF ne s’est pas chargé. Rechargez la page.');return}
+    if(kind==='teacher'){downloadTeacherWeek(teacherName,rows,monday,Pdf);return}
     const doc=new Pdf({orientation:'landscape',unit:'mm',format:'a4'});
     const normal=[['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']];
     const slots=normal.map(([start,end])=>({start,end}));
@@ -572,9 +663,9 @@
 
   function openWeeklyDownload(){
     if(currentProfile?.role==='formateur'){downloadWeeklyCourses('teacher',currentProfile.full_name);return}
-    const teacherOptions=teachers.filter(t=>t.active).map(t=>'<option value="teacher:'+escapeHtml(t.full_name)+'">Formateur · '+escapeHtml(t.full_name)+'</option>').join(''),classOptions=[...new Set([...classes.map(c=>c.name),...courses.map(c=>c.filiere)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>'<option value="class:'+escapeHtml(name)+'">Classe · '+escapeHtml(name)+'</option>').join('');
+    const teacherOptions=teachers.filter(t=>t.active).map(t=>'<option value="teacher-id:'+escapeHtml(t.id)+'">Formateur · '+escapeHtml(t.full_name)+'</option>').join(''),classOptions=[...new Set([...classes.map(c=>c.name),...courses.map(c=>c.filiere)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>'<option value="class:'+escapeHtml(name)+'">Classe · '+escapeHtml(name)+'</option>').join('');
     openModal('<div class="modal-head"><div><h3>Télécharger un planning hebdomadaire</h3><p class="modal-sub">Choisissez un formateur ou une classe. Le fichier PDF s’ouvre et s’imprime sur téléphone et ordinateur.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="field"><span>Planning à télécharger</span><select id="weeklyDownloadChoice" class="field-select"><option value="">Choisir…</option>'+teacherOptions+classOptions+'</select></label><div class="modal-actions"><button class="button button-light" id="cancelWeeklyDownload">Annuler</button><button class="button button-primary" id="confirmWeeklyDownload">Télécharger le planning</button></div>');
-    $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const name=parts.join(':');if(!kind||!name)return toast('Choisissez un formateur ou une classe.');downloadWeeklyCourses(kind,name);closeModal()}
+    $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const value=parts.join(':');if(!kind||!value)return toast('Choisissez un formateur ou une classe.');if(kind==='teacher-id'){const teacher=teachers.find(t=>String(t.id)===value);if(!teacher)return toast('Formateur introuvable.');downloadWeeklyCourses('teacher',teacher.full_name,teacher.id)}else downloadWeeklyCourses(kind,value);closeModal()}
   }
   $('#downloadWeek')?.addEventListener('click',openWeeklyDownload);
   function openPlatformReset() {
