@@ -136,17 +136,42 @@ Deno.serve(async request => {
     }
     if (body.action === 'remove_teacher') {
       const teacherId = String(body.teacher_id || '');
-      const { data: teacher } = await admin.from('teachers').select('id,user_id').eq('id', teacherId).single();
+      const { data: teacher } = await admin.from('teachers').select('id,full_name,user_id,active').eq('id', teacherId).single();
       if (!teacher) return respond({ error: 'Formateur introuvable.' }, 404);
+      if (!teacher.active) return respond({ error: 'Ce formateur est déjà retiré.' }, 409);
       if (teacher.user_id) {
         const { error: banError } = await admin.auth.admin.updateUserById(teacher.user_id, { ban_duration: '876000h' });
         if (banError) return respond({ error: 'Le compte du formateur n’a pas pu être désactivé.' }, 500);
-        const { error: profileError } = await admin.from('profiles').update({ teacher_id: null, full_name: `Compte désactivé ${teacher.user_id}` }).eq('id', teacher.user_id);
+        const { error: profileError } = await admin.from('profiles').update({ teacher_id: null, full_name: teacher.full_name }).eq('id', teacher.user_id);
         if (profileError) return respond({ error: 'Compte désactivé, mais son profil doit être mis à jour.' }, 500);
       }
-      const { error } = await admin.from('teachers').update({ active: false, user_id: null }).eq('id', teacherId);
+      const { error } = await admin.from('teachers').update({ active: false }).eq('id', teacherId);
       if (error) return respond({ error: 'Impossible de retirer ce formateur.' }, 400);
       return respond({ ok: true });
+    }
+    if (body.action === 'reactivate_teacher') {
+      const teacherId = String(body.teacher_id || '');
+      const { data: teacher, error: teacherError } = await admin.from('teachers').select('id,full_name,user_id,active').eq('id', teacherId).single();
+      if (teacherError || !teacher) return respond({ error: 'Formateur introuvable.' }, 404);
+      if (teacher.active) return respond({ error: 'Ce formateur est déjà actif.' }, 409);
+      if (teacher.user_id) {
+        const { error: profileError } = await admin.from('profiles').update({ teacher_id: teacher.id, full_name: teacher.full_name }).eq('id', teacher.user_id);
+        if (profileError) return respond({ error: 'Impossible de rattacher le compte du formateur.' }, 500);
+        const { error: unbanError } = await admin.auth.admin.updateUserById(teacher.user_id, { ban_duration: 'none', user_metadata: { full_name: teacher.full_name } });
+        if (unbanError) {
+          await admin.from('profiles').update({ teacher_id: null }).eq('id', teacher.user_id);
+          return respond({ error: 'Impossible de réactiver le compte du formateur.' }, 500);
+        }
+      }
+      const { error: activateError } = await admin.from('teachers').update({ active: true }).eq('id', teacherId);
+      if (activateError) {
+        if (teacher.user_id) {
+          await admin.auth.admin.updateUserById(teacher.user_id, { ban_duration: '876000h' });
+          await admin.from('profiles').update({ teacher_id: null }).eq('id', teacher.user_id);
+        }
+        return respond({ error: 'Impossible de remettre ce formateur dans le répertoire actif.' }, 500);
+      }
+      return respond({ ok: true, teacher: { id: teacher.id, full_name: teacher.full_name } });
     }
     return respond({ error: 'Action inconnue.' }, 400);
   } catch (error) {
