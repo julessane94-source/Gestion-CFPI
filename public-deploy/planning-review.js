@@ -233,9 +233,13 @@ gridRender=()=>{
   const visible=coursesVisibleForCurrentUser();
   const dayCourses=visible.filter(c=>c.jour===day&&(!chosenClass||chosenClass==='all'||c.filiere===chosenClass));
   const valid=dayCourses.filter(c=>/^\d{2}:\d{2}$/.test(c.debut)&&/^\d{2}:\d{2}$/.test(c.fin)&&toMin(c.fin)>toMin(c.debut));
-  const defaultBounds=['08:00','10:00','10:30','12:30','14:30','16:30'];
-  const bounds=valid.length?[...new Set(valid.flatMap(c=>[c.debut,c.fin]))].sort():defaultBounds;
-  const slots=bounds.slice(0,-1).map((start,i)=>({start,end:bounds[i+1]}));
+  // Créneaux du planning CFPI. La pause de 10h à 10h30 reste hors filtre.
+  const slots=[
+    {start:'08:00',end:'10:00'},
+    {start:'10:30',end:'12:30'},
+    {start:'12:30',end:'14:30'},
+    {start:'14:30',end:'16:30'}
+  ];
   const hourSelect=$('#hourFilter'),previous=hourSelect.value;
   hourSelect.innerHTML='<option value="all">Toutes</option>'+slots.map(slot=>'<option value="'+slot.start+'">'+slot.start+'–'+slot.end+'</option>').join('');
   hourSelect.value=slots.some(slot=>slot.start===previous)?previous:'all';
