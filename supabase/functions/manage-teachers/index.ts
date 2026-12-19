@@ -149,6 +149,25 @@ Deno.serve(async request => {
       if (error) return respond({ error: 'Impossible de retirer ce formateur.' }, 400);
       return respond({ ok: true });
     }
+    if (body.action === 'delete_teacher') {
+      const teacherId = String(body.teacher_id || '');
+      const { data: teacher, error: teacherError } = await admin.from('teachers').select('id,full_name,user_id').eq('id', teacherId).single();
+      if (teacherError || !teacher) return respond({ error: 'Formateur introuvable.' }, 404);
+      if (teacher.user_id) {
+        const { data: printFiles, error: printFilesError } = await admin.from('print_submissions').select('storage_path').eq('user_id', teacher.user_id);
+        if (printFilesError) return respond({ error: 'Impossible de vérifier les fichiers déposés par ce formateur.' }, 500);
+        const paths = (printFiles || []).map(file => file.storage_path).filter(Boolean);
+        if (paths.length) {
+          const { error: storageError } = await admin.storage.from('print-submissions').remove(paths);
+          if (storageError) return respond({ error: 'Impossible de supprimer les fichiers d’impression du formateur.' }, 500);
+        }
+        const { error: accountError } = await admin.auth.admin.deleteUser(teacher.user_id);
+        if (accountError) return respond({ error: 'Le compte du formateur n’a pas pu être supprimé.' }, 500);
+      }
+      const { error: deleteError } = await admin.from('teachers').delete().eq('id', teacherId);
+      if (deleteError) return respond({ error: 'Le compte a été supprimé, mais le formateur n’a pas pu être retiré du répertoire. Réessayez.' }, 500);
+      return respond({ ok: true, deleted_teacher: teacherId });
+    }
     if (body.action === 'reactivate_teacher') {
       const teacherId = String(body.teacher_id || '');
       const { data: teacher, error: teacherError } = await admin.from('teachers').select('id,full_name,user_id,active').eq('id', teacherId).single();
