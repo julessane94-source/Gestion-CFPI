@@ -30,8 +30,38 @@ drop policy if exists "users read own print submissions managers read all" on pu
 create policy "users read own print submissions managers read all" on public.print_submissions for select to authenticated
 using (user_id = (select auth.uid()) or (select public.is_chef_travaux()) or (select public.is_direction()));
 
+drop policy if exists "teachers upload own current week print files" on public.print_submissions;
+create policy "teachers upload own current week print files" on public.print_submissions for insert to authenticated
+with check (
+  user_id = (select auth.uid())
+  and week_start = (date_trunc('week', now() at time zone 'Africa/Dakar'))::date
+  and exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'formateur')
+);
+
+drop policy if exists "users delete own print files managers delete all" on public.print_submissions;
+create policy "users delete own print files managers delete all" on public.print_submissions for delete to authenticated
+using (
+  (user_id = (select auth.uid()) and exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'formateur'))
+  or (select public.is_chef_travaux())
+);
+
 drop policy if exists "print files private read" on storage.objects;
 create policy "print files private read" on storage.objects for select to authenticated
 using (bucket_id = 'print-submissions' and ((storage.foldername(name))[1] = (select auth.uid())::text or (select public.is_chef_travaux()) or (select public.is_direction())));
+
+drop policy if exists "users upload own print files" on storage.objects;
+create policy "users upload own print files" on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'print-submissions'
+  and (storage.foldername(name))[1] = (select auth.uid())::text
+  and exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'formateur')
+);
+
+drop policy if exists "users delete own print files managers delete all objects" on storage.objects;
+create policy "users delete own print files managers delete all objects" on storage.objects for delete to authenticated
+using (
+  bucket_id = 'print-submissions'
+  and ((select public.is_chef_travaux()) or ((storage.foldername(name))[1] = (select auth.uid())::text and exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'formateur')))
+);
 
 -- Les insertions, modifications et révocations restent réservées au chef des travaux.

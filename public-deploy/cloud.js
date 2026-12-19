@@ -364,18 +364,24 @@
       $('#printUploadStatus').innerHTML='';
     };
     $('#sendPrintFiles').onclick=async()=>{
-      const button=$('#sendPrintFiles'),status=$('#printUploadStatus'),queue=$('#printFileQueue');button.disabled=true;button.textContent='Envoi en cours…';
+      const button=$('#sendPrintFiles'),status=$('#printUploadStatus'),queue=$('#printFileQueue');let sent=0,failed=0;button.disabled=true;button.textContent='Envoi en cours…';status.innerHTML='';
       for(let index=0;index<selectedPrintFiles.length;index++){
         const file=selectedPrintFiles[index],copies=Number(queue.querySelector(`[data-print-copies="${index}"]`).value);
-        if(!Number.isInteger(copies)||copies<1||copies>500){status.insertAdjacentHTML('beforeend',`<div class="error-list">Indiquez entre 1 et 500 copies pour ${escapeHtml(file.name)}.</div>`);continue}
-        if(file.size>20*1024*1024){status.insertAdjacentHTML('beforeend',`<div class="error-list">${escapeHtml(file.name)} dépasse 20 Mo.</div>`);continue}
+        if(!Number.isInteger(copies)||copies<1||copies>500){failed++;status.insertAdjacentHTML('beforeend',`<div class="error-list">Indiquez entre 1 et 500 copies pour ${escapeHtml(file.name)}.</div>`);continue}
+        if(file.size>20*1024*1024){failed++;status.insertAdjacentHTML('beforeend',`<div class="error-list">${escapeHtml(file.name)} dépasse 20 Mo.</div>`);continue}
         const safeName=file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g,'_').slice(-100),path=`${currentProfile.id}/${startOfCurrentWeek()}/${crypto.randomUUID()}-${safeName}`;
-        const {error:uploadError}=await supabaseClient.storage.from('print-submissions').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
-        if(uploadError){status.insertAdjacentHTML('beforeend',`<div class="error-list">Échec pour ${escapeHtml(file.name)}.</div>`);continue}
-        const {error}=await supabaseClient.from('print_submissions').insert({user_id:currentProfile.id,file_name:file.name,storage_path:path,mime_type:file.type||'application/octet-stream',size_bytes:file.size,week_start:startOfCurrentWeek(),copies});
-        if(error){await supabaseClient.storage.from('print-submissions').remove([path]);status.insertAdjacentHTML('beforeend',`<div class="error-list">Impossible d’enregistrer ${escapeHtml(file.name)}. Vérifiez que la migration du nombre de copies a été appliquée.</div>`)}
+        try {
+          const {error:uploadError}=await supabaseClient.storage.from('print-submissions').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
+          if(uploadError)throw uploadError;
+          const {error:insertError}=await supabaseClient.from('print_submissions').insert({user_id:currentProfile.id,file_name:file.name,storage_path:path,mime_type:file.type||'application/octet-stream',size_bytes:file.size,week_start:startOfCurrentWeek(),copies});
+          if(insertError){await supabaseClient.storage.from('print-submissions').remove([path]);throw insertError}
+          sent++;
+        } catch(error) { failed++;console.warn('Échec du dépôt d’impression',file.name,error);status.insertAdjacentHTML('beforeend',`<div class="error-list">Échec pour ${escapeHtml(file.name)} : ${escapeHtml(error.message||'erreur réseau ou stockage')}.</div>`); }
       }
-      input.value='';selectedPrintFiles=[];queue.innerHTML='';button.hidden=true;button.disabled=false;button.textContent='Envoyer les fichiers sélectionnés';status.insertAdjacentHTML('beforeend','<p class="pill-ok">Envoi terminé. Les fichiers sont classés du plus ancien au plus récent.</p>');await loadPrintFiles(list,false);
+      input.value='';selectedPrintFiles=[];queue.innerHTML='';button.hidden=true;button.disabled=false;button.textContent='Envoyer les fichiers sélectionnés';
+      if(sent)status.insertAdjacentHTML('afterbegin',`<p class="pill-ok">${sent} fichier(s) envoyé(s). Les dépôts sont classés du plus ancien au plus récent.${failed?` ${failed} échec(s) : sélectionnez à nouveau les fichiers concernés.`:''}</p>`);
+      else if(failed)status.insertAdjacentHTML('afterbegin',`<div class="error-list">Aucun fichier n’a été envoyé. Corrigez les erreurs, puis sélectionnez à nouveau les fichiers.</div>`);
+      await loadPrintFiles(list,false);
     };
   }
 
@@ -431,7 +437,7 @@
   function openWeeklyDownload(){
     if(currentProfile?.role==='formateur'){downloadWeeklyCourses('teacher',currentProfile.full_name);return}
     const teacherOptions=teachers.filter(t=>t.active).map(t=>'<option value="teacher:'+escapeHtml(t.full_name)+'">Formateur · '+escapeHtml(t.full_name)+'</option>').join(''),classOptions=[...new Set([...classes.map(c=>c.name),...courses.map(c=>c.filiere)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>'<option value="class:'+escapeHtml(name)+'">Classe · '+escapeHtml(name)+'</option>').join('');
-    openModal('<div class="modal-head"><div><h3>Télécharger un planning hebdomadaire</h3><p class="modal-sub">Choisissez un formateur ou une classe. Le fichier CSV s’ouvre sur téléphone et dans Excel.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="field"><span>Planning à télécharger</span><select id="weeklyDownloadChoice" class="field-select"><option value="">Choisir…</option>'+teacherOptions+classOptions+'</select></label><div class="modal-actions"><button class="button button-light" id="cancelWeeklyDownload">Annuler</button><button class="button button-primary" id="confirmWeeklyDownload">Télécharger le planning</button></div>');
+    openModal('<div class="modal-head"><div><h3>Télécharger un planning hebdomadaire</h3><p class="modal-sub">Choisissez un formateur ou une classe. Le fichier PDF s’ouvre et s’imprime sur téléphone et ordinateur.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="field"><span>Planning à télécharger</span><select id="weeklyDownloadChoice" class="field-select"><option value="">Choisir…</option>'+teacherOptions+classOptions+'</select></label><div class="modal-actions"><button class="button button-light" id="cancelWeeklyDownload">Annuler</button><button class="button button-primary" id="confirmWeeklyDownload">Télécharger le planning</button></div>');
     $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const name=parts.join(':');if(!kind||!name)return toast('Choisissez un formateur ou une classe.');downloadWeeklyCourses(kind,name);closeModal()}
   }
   $('#downloadWeek')?.addEventListener('click',openWeeklyDownload);

@@ -24,24 +24,25 @@ L'application est préparée pour utiliser Supabase comme base de données parta
 ## Activer le planning partagé
 
 1. Créez un projet Supabase sur le plan gratuit, puis exécutez [`supabase/schema.sql`](supabase/schema.sql) dans son SQL Editor.
-2. Exécutez aussi les migrations [`supabase/uploads-and-print-drop.sql`](supabase/uploads-and-print-drop.sql) et [`supabase/directory-presence.sql`](supabase/directory-presence.sql) pour activer les dépôts, répertoires permanents et confirmations.
+2. Exécutez aussi les migrations [`supabase/directory-presence.sql`](supabase/directory-presence.sql) et [`supabase/uploads-and-print-drop.sql`](supabase/uploads-and-print-drop.sql) pour activer les répertoires, confirmations et dépôts.
    Pour une base déjà installée, exécutez aussi [`supabase/print-copies.sql`](supabase/print-copies.sql) afin d'enregistrer le nombre de copies demandé pour chaque document.
    Exécutez également [`supabase/planning-presence-fixes.sql`](supabase/planning-presence-fixes.sql) pour activer les boutons de révocation des imports et d’envoi des confirmations de présence.
+   Pour activer le rôle de la directrice, exécutez [`supabase/direction-role.sql`](supabase/direction-role.sql) **après toutes les autres migrations**, car il ajuste les règles de consultation.
 3. Désactivez les inscriptions publiques dans les paramètres d'authentification. Créez le compte du chef des travaux dans Authentication > Users, puis utilisez la requête de mise à niveau du profil commentée à la fin du fichier SQL pour le rôle `chef_travaux`.
 4. Le chef des travaux ajoute chaque formateur au répertoire depuis l’application, puis lui affecte un compte. Ne créez pas les comptes des formateurs manuellement si vous souhaitez conserver l’association unique.
 5. Copiez [`config.example.js`](config.example.js) sous le nom `config.js` et renseignez l'URL du projet et sa clé publishable (ou l'ancienne clé `anon`). N'utilisez jamais la clé `secret` / `service_role` dans le navigateur.
 6. Déployez `index.html`, `style.css`, `app.js`, `cloud.js`, `config.js` et `modele-planning.csv` dans le dossier racine du sous-domaine OVH. Conservez les fichiers SQL pour l'administration.
-7. Connectez-vous en chef des travaux, puis importez l'emploi du temps. Les formateurs voient uniquement les cours associés à leur compte ; seuls les comptes `chef_travaux` peuvent gérer les ressources ou le planning.
+7. Connectez-vous en chef des travaux, puis importez l'emploi du temps. Les formateurs voient uniquement les cours associés à leur compte ; les comptes `direction` peuvent consulter l’ensemble de l’activité. Les modifications du planning et des ressources restent réservées au rôle `chef_travaux`.
 
 ### Gestion du répertoire et des présences
 
-Le bouton « Gestion des utilisateurs » apparaît uniquement pour le chef des travaux. Un compte est lié à un formateur précis, et un identifiant unique empêche d’affecter un second compte à la même personne. Retirer un formateur désactive son compte ; les cours historiques restent conservés. Le chef peut aussi ajouter et retirer des salles.
+Le bouton « Gestion des utilisateurs » apparaît pour le chef des travaux; il peut créer le compte de la directrice depuis ce panneau. La directrice dispose d’un accès de supervision en lecture aux plannings, répertoires, présences, imports et dépôts de fichiers. Un compte formateur est lié à un formateur précis, et un identifiant unique empêche d’affecter un second compte à la même personne. Retirer un formateur désactive son compte ; les cours historiques restent conservés. Le chef peut aussi ajouter et retirer des salles.
 
 Le répertoire des formateurs et des classes est conservé séparément des cours : remplacer un planning ne l’efface pas. Les classes/filières sont recensées à partir des emplois du temps importés.
 
 Les demandes de présence du jour sont créées lorsque le chef des travaux ouvre sa session. Les formateurs connectés voient une alerte dans l’application et peuvent confirmer leur présence ou signaler une absence. Le chef consulte les réponses dans « Confirmations de présence ». L’application doit être ouverte et le formateur connecté pour recevoir l’alerte en direct ; la demande reste consultable à sa prochaine connexion.
 
-Le bouton « Télécharger ma semaine » génère un planning hebdomadaire CSV pour le formateur connecté. Le chef des travaux peut choisir un formateur ou une classe depuis « Télécharger un planning ». Les imports actifs restent visibles dans « Imports de planning » et sont révoqués de façon atomique.
+Le bouton « Télécharger ma semaine » génère un planning hebdomadaire PDF pour le formateur connecté. Le chef des travaux et la directrice peuvent choisir un formateur ou une classe depuis « Télécharger un planning ». Les imports actifs restent visibles dans « Imports de planning » et sont révoqués de façon atomique par le chef des travaux.
 
 Les formateurs peuvent déposer plusieurs documents et saisir le nombre de copies pour chacun. Le chef des travaux les voit du plus ancien au plus récent. Le bouton « Imprimer » prépare les PDF, images, DOCX et tableurs puis ouvre la boîte d’impression du navigateur ; il faut y sélectionner l’imprimante et confirmer le nombre de copies.
 
@@ -54,7 +55,7 @@ supabase secrets set SUPABASE_SERVICE_ROLE_KEY=VOTRE_CLE_SERVICE_ROLE
 supabase functions deploy manage-teachers
 ```
 
-La clé `service_role` se trouve dans les paramètres API du projet Supabase. Gardez-la secrète. La fonction vérifie à chaque requête que l’utilisateur connecté a le rôle `chef_travaux`.
+La clé `service_role` se trouve dans les paramètres API du projet Supabase. Gardez-la secrète. La fonction vérifie à chaque requête le rôle : la direction peut uniquement lire les annuaires; les actions de création, modification et retrait sont réservées au chef des travaux. Après chaque modification de `supabase/functions/manage-teachers/index.ts`, redéployez la fonction pour publier ces changements.
 
 L'offre OVH gratuite de 100 Mo peut héberger les fichiers statiques de l'interface, mais n'inclut pas de base de données. Le plan gratuit Supabase fournit une base PostgreSQL et l'authentification, avec des quotas et une mise en pause possible des projets inactifs. Les conditions et quotas peuvent évoluer : consultez la page officielle [Supabase Pricing](https://supabase.com/pricing). Pour un usage essentiel, prévoyez des sauvegardes ou exportez régulièrement les données.
 
