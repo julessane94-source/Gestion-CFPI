@@ -3,6 +3,7 @@
 (() => {
   if (!remoteMode) return;
   let presenceTimer = null;
+  let loadSharedPromise = null;
   const announcedPresence = new Set();
 
   const shell = document.querySelector('.app-shell');
@@ -39,8 +40,11 @@
     submit.textContent = 'Connexion…';
     errorBox.hidden = true;
     try {
-      const { error } = await withTimeout(supabaseClient.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') }), 'Connexion à Supabase');
-      if (!error) return;
+      const { data, error } = await withTimeout(supabaseClient.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') }), 'Connexion à Supabase');
+      if (!error) {
+        await loadSharedPlanning(data.session);
+        return;
+      }
       const message = String(error.message || '').toLowerCase();
       errorBox.textContent = message.includes('invalid login credentials')
         ? 'Supabase a refusé ces identifiants. Vérifiez l’adresse et le mot de passe du compte.'
@@ -53,6 +57,7 @@
     } catch (error) {
       errorBox.textContent = error.message || 'Connexion à Supabase impossible. Vérifiez votre connexion Internet puis réessayez.';
       errorBox.hidden = false;
+    } finally {
       submit.disabled = false;
       submit.textContent = 'Se connecter';
     }
@@ -352,13 +357,14 @@
 
   async function loadSharedPlanning(session) {
     if (!session) { cloudLoading = false; return showLogin(); }
-    if (cloudLoading) return;
+    if (loadSharedPromise) return loadSharedPromise;
     cloudLoading = true;
-    try {
+    loadSharedPromise = (async () => { try {
       const { data: profile, error: profileError } = await withTimeout(supabaseClient.from('profiles').select('id,full_name,role,teacher_id').eq('id', session.user.id).single(), 'Lecture du profil');
       if (profileError || !profile) {
-        await supabaseClient.auth.signOut();
-        return showLogin(`Connexion établie, mais le profil du compte est introuvable${profileError?.message ? ` : ${profileError.message}` : '.'}`);
+        showLogin(`Connexion établie, mais le profil du compte est introuvable${profileError?.message ? ` : ${profileError.message}` : '.'}`);
+        void supabaseClient.auth.signOut();
+        return;
       }
       const [courseResult, roomResult, teacherResult, classResult] = await withTimeout(Promise.all([
         supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'),
@@ -373,19 +379,21 @@
       rooms = roomResult.data || [];
       teachers = teacherResult.data || [];
       classes = classResult.data || [];
-      await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage hebdomadaire différé', error));
       setRoleView();
       gate.style.display = 'none';
       shell.style.display = '';
       render();
+      void withTimeout(cleanupExpiredPrintFiles(), 'Nettoyage du dépôt', 10000).catch(error => console.warn('Nettoyage hebdomadaire différé', error));
       if(presenceTimer)clearInterval(presenceTimer);
-      await refreshPresenceAlerts();
-      presenceTimer=setInterval(refreshPresenceAlerts,60000);
+      void withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error));
+      presenceTimer=setInterval(()=>withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error)),60000);
     } catch (error) {
       showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}`);
     } finally {
       cloudLoading = false;
-    }
+      loadSharedPromise = null;
+    } })();
+    return loadSharedPromise;
   }
 
   supabaseClient.auth.onAuthStateChange((_event, session) => {
