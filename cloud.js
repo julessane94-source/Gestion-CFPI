@@ -182,7 +182,8 @@
 
   function openHoursReview(){
     if(currentProfile?.role!=='chef_travaux')return;
-    const slots=[['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']];
+    const slots=[['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30'],
+      ['08:00','12:30'],['10:30','14:30'],['12:30','16:30']];
     const standard=new Set(slots.map(slot=>slot.join('|')));
     const entries=courses.filter(c=>c.id!=null&&!standard.has([normalizeTime(c.debut),normalizeTime(c.fin)].join('|')));
     const choices=new Map();
@@ -192,7 +193,7 @@
       const names=[...new Set(entries.map(c=>c.formateur).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
       const filtered=entries.filter(c=>(teacher==='all'||c.formateur===teacher)&&(day==='all'||c.jour===day));
       openModal('<div class="modal-head"><div><h3>Vérifier les créneaux</h3><p class="modal-sub">'+entries.length+
-        ' cours hors des quatre créneaux habituels. Choisissez le bon horaire d’après le planning source. Les lignes sans choix restent inchangées.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+        ' cours hors des créneaux habituels de 2h ou 4h. Choisissez le bon horaire d’après le planning source. Les lignes sans choix restent inchangées.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
         '<div class="schedule-actions"><label class="filter-wrap">Formateur <select id="hoursTeacherFilter"><option value="all">Tous</option>'+
         names.map(n=>'<option value="'+escapeHtml(n)+'" '+(teacher===n?'selected':'')+'>'+escapeHtml(n)+'</option>').join('')+'</select></label>'+
         '<label class="filter-wrap">Jour <select id="hoursDayFilter"><option value="all">Tous</option>'+
@@ -561,7 +562,8 @@
       currentDayLabel=day+' '+date.toLocaleDateString('fr-FR',{day:'numeric',month:'long'});
       dayHeader(currentDayLabel);
       lessons.sort((a,b)=>toMin(a.debut)-toMin(b.debut)||toMin(a.fin)-toMin(b.fin));
-      for(const c of lessons)drawCourse(c,c.debut+'–'+c.fin);
+      for(const c of lessons)drawCourse(c,c.debut==='08:00'&&c.fin==='12:30'?
+        '08:00–10:00 / 10:30–12:30':c.debut+'–'+c.fin);
       y+=5;
     });
     if(unverified.length){

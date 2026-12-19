@@ -207,7 +207,7 @@ function parseDayRowsMatrix(rows,merges=[],className=''){
     for(let col=1;col<row.length;col++){
       const parsed=parsePlanningGridCell(row[col]);if(!parsed)continue;
       const merged=merges.find(m=>m.s.r===r&&m.s.c===col),end=merged?merged.e.c+1:col+1;
-      for(const slot of planningCoveredSlots(times,col,end)){
+      for(const slot of planningCourseSlotGroups(planningCoveredSlots(times,col,end))){
         out.push({...parsed,jour:day,debut:slot.start,fin:slot.end,filiere:className,
           type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});
       }
@@ -267,11 +267,19 @@ renderPreview=list=>{
   const fields=['jour','debut','fin','cours','filiere','salle','formateur'];
   const labels=['Jour','Début','Fin','Cours','Classe','Salle','Formateur'];
   const editor=document.createElement('div');
+  const unusual=list.filter(c=>{
+    const start=normalizeTime(c.debut),end=normalizeTime(c.fin);
+    return !start||!end||![120,240].includes(planningTeachingMinutes(start,end));
+  }).length;
   editor.innerHTML='<p class="modal-sub">Les cases vides et les pauses sont ignorées. Vérifiez les cours reconnus avant d’enregistrer.</p>'+
+    (unusual?'<div class="error-list">'+unusual+' cours ont une durée différente de 2h ou 4h. Vérifiez leurs heures dans le tableau.</div>':'')+
     '<div class="modal-note"><strong>Cours reconnus par créneau</strong><br>'+
     [['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']].map(([start,end])=>
       start+'–'+end+' · '+list.filter(c=>c.debut===start&&c.fin===end).length
-    ).join('<br>')+'<br>Les autres horaires restent visibles dans le tableau ci-dessous.</div>'+
+    ).join('<br>')+'<br>Enseignements de 4h · '+list.filter(c=>{
+      const start=normalizeTime(c.debut),end=normalizeTime(c.fin);
+      return start&&end&&planningTeachingMinutes(start,end)===240;
+    }).length+'<br>Les autres horaires restent visibles dans le tableau ci-dessous.</div>'+
     sources.map((source,sourceIndex)=>{
       const rows=list.map((course,index)=>({course,index})).filter(({course})=>(course.upload_file_name||'')===source);
       if(!rows.length)return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · Aucun cours reconnu</strong></section>';
@@ -472,6 +480,8 @@ function showTeacherHours(){
       days.get(course.jour).push([start,end]);
     }
     const minutes=intervals=>{
+      const morningBlock=intervals.some(([a,b])=>a===480&&b===750);
+      const breakUsed=intervals.some(([a,b])=>!(a===480&&b===750)&&a<630&&b>600);
       let total=0,lastStart=null,lastEnd=null;
       for(const [start,end] of intervals.sort((a,b)=>a[0]-b[0])){
         if(lastEnd===null||start>lastEnd){
@@ -479,7 +489,7 @@ function showTeacherHours(){
           lastStart=start;lastEnd=end;
         }else lastEnd=Math.max(lastEnd,end);
       }
-      return total+(lastEnd===null?0:lastEnd-lastStart);
+      return total+(lastEnd===null?0:lastEnd-lastStart)-(morningBlock&&!breakUsed?30:0);
     };
     const format=n=>Math.floor(n/60)+' h '+String(n%60).padStart(2,'0');
     const entries=[...groups.values()].map(group=>({
