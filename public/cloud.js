@@ -352,11 +352,11 @@
     openModal('<div class="modal-head"><div><h3>Télécharger un planning hebdomadaire</h3><p class="modal-sub">Choisissez un formateur ou une classe. Le fichier CSV s’ouvre sur téléphone et dans Excel.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="field"><span>Planning à télécharger</span><select id="weeklyDownloadChoice" class="field-select"><option value="">Choisir…</option>'+teacherOptions+classOptions+'</select></label><div class="modal-actions"><button class="button button-light" id="cancelWeeklyDownload">Annuler</button><button class="button button-primary" id="confirmWeeklyDownload">Télécharger le planning</button></div>');
     $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const name=parts.join(':');if(!kind||!name)return toast('Choisissez un formateur ou une classe.');downloadWeeklyCourses(kind,name);closeModal()}
   }
-  $('#downloadWeek').addEventListener('click',openWeeklyDownload);
-  $('#manageScheduleUploads').addEventListener('click', openScheduleUploads);
-  $('#printInbox').addEventListener('click', openPrintInbox);
-  $('#myPrintSpace').addEventListener('click', openMyPrintSpace);
-  $('#manageUsers').addEventListener('click', manageUsers);
+  $('#downloadWeek')?.addEventListener('click',openWeeklyDownload);
+  $('#manageScheduleUploads')?.addEventListener('click', openScheduleUploads);
+  $('#printInbox')?.addEventListener('click', openPrintInbox);
+  $('#myPrintSpace')?.addEventListener('click', openMyPrintSpace);
+  $('#manageUsers')?.addEventListener('click', manageUsers);
 
   async function loadSharedPlanning(session) {
     if (!session) { cloudLoading = false; return showLogin(); }
