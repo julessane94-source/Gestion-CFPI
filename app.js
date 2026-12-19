@@ -21,6 +21,8 @@ function normalizePlanningCellText(value){
   const hasRoom=/\b(?:SALLE|ATELIER|LABORATOIRE|LABO|CENTRES?)\b/iu.test(text);
   const hasTeacher=/\b(?:MADAME|MONSIEUR|MME|MELLE|MLLE|MR|M)\.?\s+\p{L}/iu.test(text);
   if(!hasRoom&&hasTeacher)text=text.replace(/\b(?:MI|M1)\s*$/iu,'SALLE MI');
+  text=text.replace(/\bKAMA\b/giu,(match,offset,source)=>
+    /\b(?:M|MR|MME|MADAME|MONSIEUR|MLLE|MELLE)\.?\s*$/iu.test(source.slice(0,offset))?match:'M '+match);
   return keepFirstPlanningTeacher(text);
 }
 function roomKey(value){return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/œ/g,'o').trim().replace(/\bress?ources?\b/g,'ressource').replace(/\bcent(?:re|res)\b/g,'centre').replace(/\bsalles\b/g,'salle').replace(/\bateliers\b/g,'atelier').replace(/\b(labos|laboratoires)\b/g,m=>m==='labos'?'labo':'laboratoire').replace(/[\s._-]+/g,' ').replace(/\b0+(\d+)\b/g,'$1').trim()}

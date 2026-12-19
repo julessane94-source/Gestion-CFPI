@@ -31,9 +31,10 @@ function compatiblePlanningTeachers(a,b){
 function splitPlanningTeacherField(value){
   const text=normalizePlanningCellText(value).trim();
   const room=text.match(/\bSALLE\s*(?:MI|\d+|[A-Z](?![\p{L}\d]))\s*$/iu);
+  const first=(room?text.slice(0,room.index):text)
+    .split(/\s*[/|,;&+]\s*|\s+\b(?:et|ou)\b\s+/iu)[0].replace(/[\s/|,;:]+$/g,'').trim();
   return {
-    formateur:(room?text.slice(0,room.index):text)
-      .split(/\s*[/|,;&+]\s*|\s+\b(?:et|ou)\b\s+/iu)[0].replace(/[\s/|,;:]+$/g,'').trim(),
+    formateur:/^KAMA$/iu.test(first)?'M KAMA':first,
     salle:room?.[0].replace(/SALLE\s*/i,'SALLE ').trim()||''
   };
 }
