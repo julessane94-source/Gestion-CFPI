@@ -469,10 +469,12 @@
       doc.text((kind==='teacher'?'Formateur : ':'Classe : ')+name,titleX,20);
       doc.text('Semaine du '+fmtDate(monday),titleX,26);
       let x=left;doc.setFillColor(220,239,229);doc.setTextColor(20,74,53);doc.setFont('helvetica','bold');doc.setFontSize(9);
-      doc.rect(x,top,first,9,'F');doc.text('Horaire',x+2,top+6);x+=first;
+      // Dessiner le fond complet avant le texte, car jsPDF partage la couleur de remplissage.
+      doc.rect(left,top,first+width*days.length,9,'F');
+      doc.text('Horaire',x+2,top+6);x+=first;
       days.forEach((day,i)=>{
         const date=new Date(monday);date.setDate(monday.getDate()+i);
-        doc.rect(x,top,width,9,'F');doc.text(day.toUpperCase()+' '+date.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'}),x+2,top+6);x+=width;
+        doc.text(day.toUpperCase()+' '+date.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'}),x+2,top+6);x+=width;
       });
       doc.setFont('helvetica','normal');doc.setTextColor(37,48,43);
     };
