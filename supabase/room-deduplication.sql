@@ -27,30 +27,38 @@ returns text language sql immutable strict as $$
 $$;
 
 -- Conserver la première fiche de chaque salle et ses cours.
-create temporary table room_merge on commit drop as
-select r.id, r.name, first_value(r.id) over (
-  partition by public.room_identity(r.name) order by r.id
-) as keep_id from public.rooms r;
+do $$
+declare
+  room_group record;
+  saved_capacity text;
+begin
+  for room_group in
+    select public.room_identity(name) as identity, min(id) as keep_id,
+           (array_agg(name order by id))[1] as keep_name
+    from public.rooms
+    group by public.room_identity(name)
+  loop
+    update public.courses
+    set salle = room_group.keep_name
+    where public.room_identity(salle) = room_group.identity
+      and salle is distinct from room_group.keep_name;
 
-update public.courses c set salle = kept.name
-from public.rooms kept
-where kept.id in (select keep_id from room_merge)
-  and public.room_identity(c.salle) = public.room_identity(kept.name)
-  and c.salle is distinct from kept.name;
+    select capacity into saved_capacity from public.rooms
+    where public.room_identity(name) = room_group.identity
+      and trim(coalesce(capacity, '')) <> ''
+      and lower(trim(capacity)) <> 'à préciser'
+    order by id limit 1;
 
--- Récupérer une capacité renseignée si la fiche conservée est vide.
-update public.rooms kept set capacity = source.capacity
-from (
-  select distinct on (m.keep_id) m.keep_id, r.capacity
-  from room_merge m join public.rooms r on r.id = m.id
-  where trim(coalesce(r.capacity, '')) <> '' and lower(trim(r.capacity)) <> 'à préciser'
-  order by m.keep_id, r.id
-) source
-where kept.id = source.keep_id
-  and (trim(coalesce(kept.capacity, '')) = '' or lower(trim(kept.capacity)) = 'à préciser');
+    if saved_capacity is not null then
+      update public.rooms set capacity = saved_capacity
+      where id = room_group.keep_id
+        and (trim(coalesce(capacity, '')) = '' or lower(trim(capacity)) = 'à préciser');
+    end if;
 
-delete from public.rooms r using room_merge m
-where r.id = m.id and m.id <> m.keep_id;
+    delete from public.rooms
+    where public.room_identity(name) = room_group.identity and id <> room_group.keep_id;
+  end loop;
+end $$;
 
 create unique index if not exists rooms_identity_unique
   on public.rooms (public.room_identity(name));
