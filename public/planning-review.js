@@ -179,6 +179,64 @@ parseWeeklyMatrix=rows=>{
   }
   return out;
 };
+
+function parsePlanningGridCell(value){
+  let text=normalizePlanningCellText(String(value||'').replace(/\r?\n+/g,' / '));
+  if(!planningHasContent(text)||/^(?:pause|libre|repos|r[eé]cr[eé]ation)$/i.test(text))return null;
+  const room=text.match(/\b(?:salle\s*(?:mi|\d+|[a-z](?![\p{L}\d]))|atelier\s+[\p{L}\d-]+|labo(?:ratoire)?\s+[\p{L}\d-]+|centres?\s+ress?ources?)/iu);
+  const candidate=text.match(/\b(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)[\p{L}][\p{L}'’.-]*(?:\s+(?!(?:salle|atelier|labo|centre|tp|td|cm|eps)\b)[\p{L}][\p{L}'’.-]*){0,2}/iu);
+  const teacher=candidate&&!isPlanningSubjectLabel(candidate[0])?candidate:null;
+  if(room)text=text.replace(room[0],' ');
+  if(teacher)text=text.replace(teacher[0],' ');
+  text=text.replace(/[|/:;,.·•]+/g,' ').replace(/\s+/g,' ').trim();
+  if(/^p\.?\s*c\.?$/i.test(text))text='PHYSIQUE CHIMIE';
+  return {cours:text||String(value).trim(),formateur:teacher?.[0].trim()||'',salle:room?.[0].trim()||'À préciser'};
+}
+function parseDayRowsMatrix(rows,merges=[],className=''){
+  const headerIndex=rows.findIndex(row=>row.filter(value=>planningTimeRanges(value).length).length>=2);
+  if(headerIndex<0)return [];
+  const times=[];
+  rows[headerIndex].forEach((value,col)=>{
+    const range=planningTimeRanges(value)[0];if(!range)return;
+    const merged=merges.find(m=>m.s.r===headerIndex&&m.s.c===col);
+    times.push({from:col,to:merged?merged.e.c+1:col+1,start:range.start,end:range.end});
+  });
+  const out=[];
+  for(let r=headerIndex+1;r<rows.length;r++){
+    const row=rows[r],day=canonicalDay(String(row[0]||''));if(!day)continue;
+    for(let col=1;col<row.length;col++){
+      const parsed=parsePlanningGridCell(row[col]);if(!parsed)continue;
+      const merged=merges.find(m=>m.s.r===r&&m.s.c===col),end=merged?merged.e.c+1:col+1;
+      for(const slot of planningCoveredSlots(times,col,end)){
+        out.push({...parsed,jour:day,debut:slot.start,fin:slot.end,filiere:className,
+          type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});
+      }
+    }
+  }
+  return out;
+}
+const originalNormalizePlanningRows=normalizeRows;
+normalizeRows=rows=>{
+  const dayRows=parseDayRowsMatrix(rows);
+  return dayRows.length?dayRows:originalNormalizePlanningRows(rows);
+};
+const originalReadPlanningFile=readFileOne;
+readFileOne=async file=>{
+  if(!/\.(?:xlsx|xls|ods)$/i.test(file.name)||!window.XLSX)return originalReadPlanningFile(file);
+  const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true}),out=[];
+  for(const name of book.SheetNames){
+    const sheet=book.Sheets[name];if(!sheet['!ref'])continue;
+    const origin=XLSX.utils.decode_range(sheet['!ref']).s;
+    const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',blankrows:true});
+    const merges=(sheet['!merges']||[]).map(m=>({
+      s:{r:m.s.r-origin.r,c:m.s.c-origin.c},e:{r:m.e.r-origin.r,c:m.e.c-origin.c}
+    }));
+    const label=/^(?:sheet|feuil(?:le)?|tableau)\s*\d*$/i.test(name)?'':name;
+    const parsed=parseDayRowsMatrix(rows,merges,label);
+    out.push(...(parsed.length?parsed:originalNormalizePlanningRows(rows)));
+  }
+  return out.map(course=>({...course,upload_file_name:file.name}));
+};
 readFile=async files=>{
   const selected=Array.from(files||[]);
   if(!selected.length)return;
@@ -210,6 +268,10 @@ renderPreview=list=>{
   const labels=['Jour','Début','Fin','Cours','Classe','Salle','Formateur'];
   const editor=document.createElement('div');
   editor.innerHTML='<p class="modal-sub">Les cases vides et les pauses sont ignorées. Vérifiez les cours reconnus avant d’enregistrer.</p>'+
+    '<div class="modal-note"><strong>Cours reconnus par créneau</strong><br>'+
+    [['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']].map(([start,end])=>
+      start+'–'+end+' · '+list.filter(c=>c.debut===start&&c.fin===end).length
+    ).join('<br>')+'<br>Les autres horaires restent visibles dans le tableau ci-dessous.</div>'+
     sources.map((source,sourceIndex)=>{
       const rows=list.map((course,index)=>({course,index})).filter(({course})=>(course.upload_file_name||'')===source);
       if(!rows.length)return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · Aucun cours reconnu</strong></section>';
