@@ -148,3 +148,32 @@ gridRender=()=>{
     rows.map(c=>'<tr>'+[c.debut+'–'+c.fin,c.cours,c.filiere||'—',c.formateur,c.salle].map(value=>'<td>'+escapeHtml(value)+'</td>').join('')+'</tr>').join('')+
     '</tbody></table></div></details>');
 };
+
+async function refreshConflictState(showDetails=false){
+  const buttons=[...document.querySelectorAll('[data-refresh-conflicts]')];
+  buttons.forEach(button=>{button.disabled=true;button.textContent='Actualisation…'});
+  try{
+    if(window.refreshPlanningForConflicts)await window.refreshPlanningForConflicts();
+    render();
+    if(showDetails)showConflicts();
+    toast('État des chevauchements actualisé');
+  }catch(error){
+    toast('Actualisation impossible · '+(error.message||'Réessayez.'));
+  }finally{
+    buttons.forEach(button=>{button.disabled=false;button.textContent='↻ Actualiser'});
+  }
+}
+const showConflictDetails=showConflicts;
+showConflicts=()=>{
+  showConflictDetails();
+  const close=$('#closeConflicts');
+  if(!close)return;
+  close.insertAdjacentHTML('beforebegin','<button class="button button-light" data-refresh-conflicts>↻ Actualiser</button>');
+  close.previousElementSibling.onclick=()=>refreshConflictState(true);
+};
+const conflictDetailsButton=$('#seeConflicts');
+if(conflictDetailsButton){
+  conflictDetailsButton.onclick=showConflicts;
+  conflictDetailsButton.insertAdjacentHTML('afterend','<button class="text-link" data-refresh-conflicts>↻ Actualiser</button>');
+  conflictDetailsButton.nextElementSibling.onclick=()=>refreshConflictState();
+}

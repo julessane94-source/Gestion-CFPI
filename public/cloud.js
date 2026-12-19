@@ -508,6 +508,14 @@
       if(!page.data||page.data.length<500)return {data,error:null};
     }
   }
+  window.refreshPlanningForConflicts=async()=>{
+    const result=await loadAllPlanningCourses();
+    if(result.error)throw result.error;
+    courses=(result.data||[]).map(course=>{
+      const teacher=teachers.find(item=>item.id===course.teacher_id)||matchingPlanningTeacher(course.formateur,teachers);
+      return {...course,salle:roomName(course.salle),formateur:teacher?.full_name||course.formateur};
+    });
+  };
 
   async function loadSharedPlanning(session) {
     if (!session) { cloudLoading = false; return showLogin(); }
