@@ -426,20 +426,87 @@
 
   function downloadWeeklyCourses(kind,name){
     const monday=new Date(selectedDate);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
-    const teacherId=kind==='teacher'?(currentProfile?.role==='formateur'?currentProfile.teacher_id:teachers.find(teacher=>teacher.full_name===name)?.id):null;
-    const teacherName=name.trim().toLocaleLowerCase('fr');
-    const rows=courses.filter(course=>kind==='teacher'?(teacherId?(course.teacher_id===teacherId||(!course.teacher_id&&course.formateur?.trim().toLocaleLowerCase('fr')===teacherName)):course.formateur?.trim().toLocaleLowerCase('fr')===teacherName):course.filiere?.trim().toLocaleLowerCase('fr')===teacherName).sort((a,b)=>weekdays.indexOf(a.jour)-weekdays.indexOf(b.jour)||a.debut.localeCompare(b.debut));
+    const teacherId=kind==='teacher'?(currentProfile?.role==='formateur'?currentProfile.teacher_id:teachers.find(t=>t.full_name===name)?.id):null;
+    const normalized=name.trim().toLocaleLowerCase('fr');
+    const rows=courses.filter(c=>kind==='teacher'?
+      (teacherId?c.teacher_id===teacherId||(!c.teacher_id&&c.formateur?.trim().toLocaleLowerCase('fr')===normalized):c.formateur?.trim().toLocaleLowerCase('fr')===normalized):
+      c.filiere?.trim().toLocaleLowerCase('fr')===normalized);
     if(!rows.length){toast('Aucun cours planifié pour ce choix.');return}
-    const Pdf=window.jspdf?.jsPDF;if(!Pdf){toast('Le module PDF ne s’est pas chargé. Vérifiez la connexion puis rechargez la page.');return}
-    const doc=new Pdf({orientation:'landscape',unit:'mm',format:'a4'}),left=14,columns=[24,22,27,35,68,44,35],headers=['Date','Jour','Horaire','Classe','Cours','Formateur','Salle'];
+    const Pdf=window.jspdf?.jsPDF;if(!Pdf){toast('Le module PDF ne s’est pas chargé. Rechargez la page.');return}
+    const doc=new Pdf({orientation:'landscape',unit:'mm',format:'a4'});
+    const normal=[['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']];
+    const slots=normal.map(([start,end])=>({start,end}));
+    const slotFor=c=>{
+      let slot=slots.find(s=>s.start===c.debut&&s.end===c.fin);
+      if(!slot)slot=slots.slice(0,normal.length).find(s=>s.start<=c.debut&&s.end>=c.fin);
+      if(!slot){slot={start:c.debut,end:c.fin};slots.push(slot)}
+      return slot;
+    };
+    const cells=new Map();
+    for(const c of rows){
+      if(!weekdays.includes(c.jour))continue;
+      const slot=slotFor(c),id=slot.start+'|'+slot.end+'|'+c.jour;
+      if(!cells.has(id))cells.set(id,[]);
+      cells.get(id).push(c);
+    }
+    slots.sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
+    const days=weekdays.slice(0,rows.some(c=>c.jour==='Dimanche')?7:6);
+    const left=10,first=29,width=(277-first)/days.length,top=39,bottom=198;
+    const logo=document.querySelector('.brand-logo');
+    let logoData=null;
+    if(logo?.complete&&logo.naturalWidth)try{
+      const canvas=document.createElement('canvas');canvas.width=logo.naturalWidth;canvas.height=logo.naturalHeight;
+      canvas.getContext('2d').drawImage(logo,0,0);logoData=canvas.toDataURL('image/png');
+    }catch(error){console.warn('Logo CFPI non ajouté au PDF',error)}
+    const header=()=>{
+      let titleX=left;
+      if(logoData)try{const w=Math.min(19,23*logo.naturalWidth/logo.naturalHeight);doc.addImage(logoData,'PNG',left,5,w,23);titleX+=w+4}catch(error){console.warn(error)}
+      doc.setTextColor(29,41,39);doc.setFont('helvetica','bold');doc.setFontSize(15);
+      doc.text('Emploi du temps hebdomadaire',titleX,13);
+      doc.setFont('helvetica','normal');doc.setFontSize(10);
+      doc.text((kind==='teacher'?'Formateur : ':'Classe : ')+name,titleX,20);
+      doc.text('Semaine du '+fmtDate(monday),titleX,26);
+      let x=left;doc.setFillColor(24,126,91);doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(8);
+      doc.rect(x,top,first,9,'F');doc.text('Horaire',x+2,top+6);x+=first;
+      days.forEach((day,i)=>{
+        const date=new Date(monday);date.setDate(monday.getDate()+i);
+        doc.rect(x,top,width,9,'F');doc.text(day+' '+date.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'}),x+2,top+6);x+=width;
+      });
+      doc.setFont('helvetica','normal');doc.setTextColor(37,48,43);
+    };
+    header();let y=top+9;
+    for(const slot of slots){
+      const columns=days.map(day=>{
+        const list=cells.get(slot.start+'|'+slot.end+'|'+day)||[],lines=[];
+        for(const c of list){
+          const details=[c.cours,kind==='teacher'?c.filiere:c.formateur,c.salle,
+            c.debut!==slot.start||c.fin!==slot.end?c.debut+'–'+c.fin:''].filter(Boolean);
+          for(const detail of details)lines.push(...doc.splitTextToSize(String(detail),width-4));
+          lines.push('');
+        }
+        if(lines.at(-1)==='')lines.pop();
+        return lines;
+      });
+      const count=Math.max(1,...columns.map(lines=>lines.length));
+      for(let offset=0;offset<count;offset+=23){
+        const length=Math.min(23,count-offset),height=Math.max(13,length*3.5+5);
+        if(y+height>bottom){doc.addPage();header();y=top+9}
+        doc.setDrawColor(205,216,209);doc.setFontSize(8);doc.rect(left,y,first,height);
+        doc.text([slot.start,slot.end],left+2,y+4,{lineHeightFactor:1.15});
+        let x=left+first;
+        columns.forEach(lines=>{
+          doc.rect(x,y,width,height);
+          const part=lines.slice(offset,offset+length);
+          if(part.length)doc.text(part,x+2,y+4,{lineHeightFactor:1.22});
+          x+=width;
+        });
+        y+=height;
+      }
+    }
     const safeName=name.normalize('NFKD').replace(/[^a-zA-Z0-9-]+/g,'-').replace(/^-|-$/g,'');
-    let titleLeft=left;const logo=document.querySelector('.brand-logo');if(logo?.complete&&logo.naturalWidth){try{const canvas=document.createElement('canvas');canvas.width=logo.naturalWidth;canvas.height=logo.naturalHeight;canvas.getContext('2d').drawImage(logo,0,0);const logoWidth=Math.min(22,24*logo.naturalWidth/logo.naturalHeight);doc.addImage(canvas.toDataURL('image/png'),'PNG',left,7,logoWidth,24);titleLeft=left+logoWidth+5}catch(error){console.warn('Logo CFPI non ajouté au PDF',error)}}
-    doc.setFont('helvetica','bold');doc.setFontSize(16);doc.setTextColor(29,41,39);doc.text('Emploi du temps hebdomadaire',titleLeft,16);
-    doc.setFont('helvetica','normal');doc.setFontSize(10);doc.setTextColor(95,107,100);doc.text(`${kind==='teacher'?'Formateur':'Classe'} : ${name}`,titleLeft,23);doc.text(`Semaine du ${fmtDate(monday)}`,titleLeft,29);
-    let y=36;const drawHeader=()=>{let x=left;doc.setFillColor(24,126,91);doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(8);headers.forEach((label,i)=>{doc.rect(x,y,columns[i],8,'F');doc.text(label,x+2,y+5.3);x+=columns[i]});y+=8;doc.setFont('helvetica','normal');doc.setTextColor(37,48,43)};drawHeader();
-    for(const course of rows){const dayIndex=weekdays.indexOf(course.jour),date=new Date(monday);date.setDate(monday.getDate()+dayIndex);const values=[fmtDate(date),course.jour,`${course.debut}–${course.fin}`,course.filiere||'—',course.cours,course.formateur,course.salle],wrapped=values.map((value,i)=>doc.splitTextToSize(String(value||'—'),columns[i]-4)),rowHeight=Math.max(9,...wrapped.map(lines=>lines.length>1?Math.min(lines.length,3)*3.8+3:9));if(y+rowHeight>doc.internal.pageSize.getHeight()-12){doc.addPage();y=14;drawHeader()}let x=left;for(let i=0;i<values.length;i++){doc.setDrawColor(224,232,226);doc.rect(x,y,columns[i],rowHeight);doc.text(wrapped[i].slice(0,3),x+2,y+4.2,{lineHeightFactor:1.05});x+=columns[i]}y+=rowHeight}
-    doc.save(`emploi-${kind==='teacher'?'formateur':'classe'}-${safeName}-${key(monday)}.pdf`)
+    doc.save('emploi-'+(kind==='teacher'?'formateur':'classe')+'-'+safeName+'-'+key(monday)+'.pdf');
   }
+
   function openWeeklyDownload(){
     if(currentProfile?.role==='formateur'){downloadWeeklyCourses('teacher',currentProfile.full_name);return}
     const teacherOptions=teachers.filter(t=>t.active).map(t=>'<option value="teacher:'+escapeHtml(t.full_name)+'">Formateur · '+escapeHtml(t.full_name)+'</option>').join(''),classOptions=[...new Set([...classes.map(c=>c.name),...courses.map(c=>c.filiere)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>'<option value="class:'+escapeHtml(name)+'">Classe · '+escapeHtml(name)+'</option>').join('');
