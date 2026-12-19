@@ -11,7 +11,7 @@
   gate.className = 'cloud-gate';
   gate.innerHTML = `
     <section class="cloud-login-card">
-      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="public/logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
+      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="/logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
       <div class="eyebrow"><span class="live-dot"></span> ESPACE PÉDAGOGIQUE</div>
       <h1>Connexion à votre planning</h1>
       <p class="subtitle">Connectez-vous avec le compte fourni par le chef des travaux.</p>
