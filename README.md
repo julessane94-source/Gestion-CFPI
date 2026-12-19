@@ -26,6 +26,7 @@ L'application est préparée pour utiliser Supabase comme base de données parta
 1. Créez un projet Supabase sur le plan gratuit, puis exécutez [`supabase/schema.sql`](supabase/schema.sql) dans son SQL Editor.
 2. Exécutez aussi les migrations [`supabase/uploads-and-print-drop.sql`](supabase/uploads-and-print-drop.sql) et [`supabase/directory-presence.sql`](supabase/directory-presence.sql) pour activer les dépôts, répertoires permanents et confirmations.
    Pour une base déjà installée, exécutez aussi [`supabase/print-copies.sql`](supabase/print-copies.sql) afin d'enregistrer le nombre de copies demandé pour chaque document.
+   Exécutez également [`supabase/planning-presence-fixes.sql`](supabase/planning-presence-fixes.sql) pour activer les boutons de révocation des imports et d’envoi des confirmations de présence.
 3. Désactivez les inscriptions publiques dans les paramètres d'authentification. Créez le compte du chef des travaux dans Authentication > Users, puis utilisez la requête de mise à niveau du profil commentée à la fin du fichier SQL pour le rôle `chef_travaux`.
 4. Le chef des travaux ajoute chaque formateur au répertoire depuis l’application, puis lui affecte un compte. Ne créez pas les comptes des formateurs manuellement si vous souhaitez conserver l’association unique.
 5. Copiez [`config.example.js`](config.example.js) sous le nom `config.js` et renseignez l'URL du projet et sa clé publishable (ou l'ancienne clé `anon`). N'utilisez jamais la clé `secret` / `service_role` dans le navigateur.
@@ -39,6 +40,8 @@ Le bouton « Gestion des utilisateurs » apparaît uniquement pour le chef des t
 Le répertoire des formateurs et des classes est conservé séparément des cours : remplacer un planning ne l’efface pas. Les classes/filières sont recensées à partir des emplois du temps importés.
 
 Les demandes de présence du jour sont créées lorsque le chef des travaux ouvre sa session. Les formateurs connectés voient une alerte dans l’application et peuvent confirmer leur présence ou signaler une absence. Le chef consulte les réponses dans « Confirmations de présence ». L’application doit être ouverte et le formateur connecté pour recevoir l’alerte en direct ; la demande reste consultable à sa prochaine connexion.
+
+Le bouton « Télécharger ma semaine » génère un planning hebdomadaire CSV pour le formateur connecté. Le chef des travaux peut choisir un formateur ou une classe depuis « Télécharger un planning ». Les imports actifs restent visibles dans « Imports de planning » et sont révoqués de façon atomique.
 
 Les formateurs peuvent déposer plusieurs documents et saisir le nombre de copies pour chacun. Le chef des travaux les voit du plus ancien au plus récent. Le bouton « Imprimer » prépare les PDF, images, DOCX et tableurs puis ouvre la boîte d’impression du navigateur ; il faut y sélectionner l’imprimante et confirmer le nombre de copies.
 

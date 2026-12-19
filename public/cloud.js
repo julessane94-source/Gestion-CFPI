@@ -68,6 +68,7 @@
   function setRoleView() {
     const isManager = currentProfile.role === 'chef_travaux';
     $('#sampleBtn').hidden = !isManager;
+    $('#downloadWeek').textContent = isManager ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
     $('#manageUsers').hidden = !isManager;
@@ -146,11 +147,16 @@
   }
   function todayLocalDate(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
   async function requestUpcomingPresence(){
-    if(currentProfile?.role!=='chef_travaux')return;
-    const now=new Date(),today=weekdays[(new Date(now.toLocaleString('en-US',{timeZone:'Africa/Dakar'})).getDay()+6)%7],date=todayLocalDate(),minute=now.getTime()/60000;
-    const teachersByName=new Map(teachers.filter(item=>item.active).map(item=>[item.full_name,item.id]));
-    const requests=courses.filter(course=>course.jour===today&&minute<new Date(`${date}T${course.fin}:00+00:00`).getTime()/60000).map(course=>({course_id:course.id,session_date:date,teacher_id:teachersByName.get(course.formateur)})).filter(item=>item.teacher_id);
-    if(requests.length)await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true});
+    if(currentProfile?.role!=='chef_travaux')throw new Error('Action réservée au chef des travaux.');
+    const {data,error}=await supabaseClient.rpc('request_daily_presence');
+    if(!error)return Number(data||0);
+    if(!['PGRST202','42883'].includes(error.code)&&error.status!==404)throw new Error(error.message||'Les demandes de présence n’ont pas pu être créées.');
+    const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Dakar'})),date=todayLocalDate(),day=weekdays[(now.getDay()+6)%7],minute=now.getHours()*60+now.getMinutes(),teacherByName=new Map(teachers.filter(t=>t.active).map(t=>[t.full_name.trim().toLocaleLowerCase('fr'),t.id]));
+    const requests=courses.filter(c=>c.jour===day&&toMin(c.fin)>minute).map(c=>({course_id:c.id,session_date:date,teacher_id:c.teacher_id||teacherByName.get(c.formateur.trim().toLocaleLowerCase('fr'))})).filter(c=>c.teacher_id);
+    if(!requests.length)return 0;
+    const result=await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true});
+    if(result.error)throw new Error(result.error.message||'Les demandes de présence n’ont pas pu être créées.');
+    return requests.length;
   }
   async function refreshPresenceAlerts(){
     if(!currentProfile)return;
@@ -164,12 +170,13 @@
     if(fresh.length)toast(`Nouvelle demande : confirmez votre présence pour ${fresh[0].courses?.cours||'votre cours'} en ${fresh[0].courses?.salle||'salle'}.`);
   }
   async function openPresence(manager){
-    if(manager)await requestUpcomingPresence();
-    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div><div id="presenceList">Chargement…</div>`);$('#closeModal').onclick=closeModal;
+    let created=0,sendError='';if(manager){try{created=await requestUpcomingPresence()}catch(error){sendError=error.message}}
+    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div>${manager?'<button class=\"button button-primary\" id=\"sendPresenceRequests\" type=\"button\">Envoyer / actualiser les demandes de présence</button>':''}<div id=\"presenceSendStatus\"></div><div id=\"presenceList\">Chargement…</div>`);$('#closeModal').onclick=closeModal;
+    if(manager){const status=$('#presenceSendStatus');if(sendError)status.innerHTML='<div class="error-list">'+escapeHtml(sendError)+'</div>';else if(created)status.innerHTML='<p class="pill-ok">'+created+' demande(s) créée(s) pour les séances à venir.</p>';$('#sendPresenceRequests').onclick=async()=>{const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';try{const count=await requestUpcomingPresence();await openPresence(true);toast(count?count+' demande(s) de présence envoyée(s).':'Les demandes déjà ouvertes restent disponibles pour les formateurs.')}catch(err){status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>'}finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}}}
     const {data,error}=await supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)').eq('session_date',date).order('id');
-    if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations. La migration Supabase doit être appliquée.</div>';return}
+    if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations : '+escapeHtml(error.message||'erreur Supabase')+'.</div>';return}
     const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
-    $('#presenceList').innerHTML=list.length?`<div class="user-admin-list">${list.map(item=>{const course=item.courses||{};return `<div class="user-admin-row"><span><strong>${escapeHtml(manager?(names.get(item.teacher_id)||course.formateur):`${course.debut} · ${course.cours}`)}</strong><small>${escapeHtml(course.salle||'')} · ${course.debut||''}–${course.fin||''} · ${item.status==='pending'?'En attente':item.status==='present'?'Présence confirmée':'Absent'}</small></span>${!manager&&item.status==='pending'?`<button class="button button-primary" data-presence="present" data-id="${item.id}">Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="${item.id}">Absent(e)</button>`:''}</div>`}).join('')}</div>`:'<p class="modal-sub">Aucune demande en attente. Le chef des travaux crée les demandes du jour en ouvrant son espace ; elles restent disponibles jusqu’à la fin du cours.</p>';
+    $('#presenceList').innerHTML=list.length?`<div class="user-admin-list">${list.map(item=>{const course=item.courses||{};return `<div class="user-admin-row"><span><strong>${escapeHtml(manager?(names.get(item.teacher_id)||course.formateur):`${course.debut} · ${course.cours}`)}</strong><small>${escapeHtml(course.salle||'')} · ${course.debut||''}–${course.fin||''} · ${item.status==='pending'?'En attente':item.status==='present'?'Présence confirmée':'Absent'}</small></span>${!manager&&item.status==='pending'?`<button class="button button-primary" data-presence="present" data-id="${item.id}">Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="${item.id}">Absent(e)</button>`:''}</div>`}).join('')}</div>`:'<p class="modal-sub">Aucune demande en attente. Le chef des travaux peut utiliser « Envoyer / actualiser les demandes » pour créer les demandes des cours à venir.</p>';
     if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{const {error:updateError}=await supabaseClient.from('presence_confirmations').update({status:button.dataset.presence,answered_at:new Date().toISOString()}).eq('id',button.dataset.id);if(updateError)return toast('Réponse non enregistrée. Réessayez.');await openPresence(false);toast('Votre réponse a été transmise au chef des travaux')});
   }
   $('#manageResources').addEventListener('click',manageResources);
@@ -280,24 +287,43 @@
     openModal(`<div class="modal-head"><div><h3>Imports de planning</h3><p class="modal-sub">Révoquer un fichier retire du planning les cours issus de cet import.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="scheduleUploadList"><p class="modal-sub">Chargement…</p></div>`);
     $('#closeModal').onclick = closeModal;
     const box = $('#scheduleUploadList');
-    const { data, error } = await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,created_at').eq('status', 'active').order('created_at', { ascending: false });
-    if (error) { box.innerHTML = '<div class="error-list">Impossible de charger les imports. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>'; return; }
+    const { data, error } = await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,status,created_at').order('created_at', { ascending: false });
+    if (error) { box.innerHTML = '<div class="error-list">Impossible de charger les fiches de planning : '+escapeHtml(error.message||'erreur Supabase')+'. Vérifiez la migration uploads-and-print-drop.sql et les droits chef_travaux.</div>'; return; }
     const show = rows => {
-      box.innerHTML = rows.length ? `<div class="user-admin-list">${rows.map(file => `<div class="user-admin-row"><span><strong>${escapeHtml(file.file_name)}</strong><small>${file.course_count} cours · ${new Date(file.created_at).toLocaleString('fr-FR')}</small></span><button class="button button-light" data-revoke-upload="${file.id}">Révoquer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun import actif.</p>';
+      box.innerHTML = rows.length ? `<div class="user-admin-list">${rows.map(file => `<div class="user-admin-row"><span><strong>${escapeHtml(file.file_name)}</strong><small>${file.course_count} cours · ${new Date(file.created_at).toLocaleString('fr-FR')} · ${file.status==='active'?'Actif':'Révoqué'}</small></span>${file.status==='active'?`<button class="button button-light" data-revoke-upload="${file.id}">Révoquer</button>`:''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun import actif.</p>';
       box.querySelectorAll('[data-revoke-upload]').forEach(button => button.onclick = async () => {
-        const file = rows.find(item => item.id === button.dataset.revokeUpload);
-        if (!window.confirm(`Révoquer « ${file.file_name} » et retirer ses cours du planning ?`)) return;
-        const { error: removeError } = await supabaseClient.from('courses').delete().eq('upload_id', file.id);
-        if (removeError) return toast('Impossible de retirer les cours de cet import.');
-        const { error: revokeError } = await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', file.id);
-        if (revokeError) return toast('Cours retirés, mais statut de l’import non actualisé.');
-        courses = courses.filter(course => course.upload_id !== file.id);
-        render(); toast('Import révoqué'); await openScheduleUploads();
+        const file=rows.find(item=>item.id===button.dataset.revokeUpload);
+        if(!file||!window.confirm('Révoquer « '+file.file_name+' » et retirer ses cours du planning ?'))return;
+        button.disabled=true;button.textContent='Révocation…';
+        let removed,errorMessage;const {data:rpcCount,error:rpcError}=await supabaseClient.rpc('revoke_schedule_upload',{p_upload_id:file.id});
+        if(!rpcError)removed=rpcCount;else if(['PGRST202','42883'].includes(rpcError.code)||rpcError.status===404){
+          const {data:updated,error:updateError}=await supabaseClient.from('schedule_uploads').update({status:'revoked'}).eq('id',file.id).eq('status','active').select('id').maybeSingle();
+          if(updateError||!updated)errorMessage=updateError?.message||'La fiche est introuvable ou déjà révoquée.';
+          else {const {data:deleted,error:deleteError}=await supabaseClient.from('courses').delete().eq('upload_id',file.id).select('id');if(deleteError){await supabaseClient.from('schedule_uploads').update({status:'active'}).eq('id',file.id);errorMessage=deleteError.message}else removed=deleted?.length||0}
+        }else errorMessage=rpcError.message;
+        if(errorMessage){button.disabled=false;button.textContent='Révoquer';box.insertAdjacentHTML('afterbegin','<div class="error-list">Révocation impossible : '+escapeHtml(errorMessage)+'.</div>');return}
+        courses=courses.filter(course=>course.upload_id!==file.id);render();toast('Import révoqué · '+Number(removed||0)+' cours retiré(s) du planning');await openScheduleUploads();
       });
     };
     show(data || []);
   }
 
+  function csvCell(value){return '"'+String(value??'').replace(/"/g,'""')+'"'}
+  function downloadWeeklyCourses(kind,name){
+    const monday=new Date(selectedDate);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
+    const rows=courses.filter(course=>kind==='teacher'?course.formateur===name:course.filiere===name).sort((a,b)=>weekdays.indexOf(a.jour)-weekdays.indexOf(b.jour)||a.debut.localeCompare(b.debut));
+    if(!rows.length){toast('Aucun cours planifié pour ce choix.');return}
+    const header=['Date','Jour','Début','Fin','Classe / filière','Cours','Formateur','Salle','Type'];
+    const lines=rows.map(course=>{const dayIndex=weekdays.indexOf(course.jour),date=new Date(monday);date.setDate(monday.getDate()+dayIndex);const iso=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())).toISOString().slice(0,10);return [iso,course.jour,course.debut,course.fin,course.filiere,course.cours,course.formateur,course.salle,course.type].map(csvCell).join(';')});
+    const blob=new Blob(['\ufeff'+[header.map(csvCell).join(';'),...lines].join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='planning-'+(kind==='teacher'?'formateur':'classe')+'-'+name.normalize('NFKD').replace(/[^a-zA-Z0-9-]+/g,'-').replace(/^-|-$/g,'')+'-'+key(monday)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
+  function openWeeklyDownload(){
+    if(currentProfile?.role!=='chef_travaux'){downloadWeeklyCourses('teacher',currentProfile.full_name);return}
+    const teacherOptions=teachers.filter(t=>t.active).map(t=>'<option value="teacher:'+escapeHtml(t.full_name)+'">Formateur · '+escapeHtml(t.full_name)+'</option>').join(''),classOptions=[...new Set([...classes.map(c=>c.name),...courses.map(c=>c.filiere)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>'<option value="class:'+escapeHtml(name)+'">Classe · '+escapeHtml(name)+'</option>').join('');
+    openModal('<div class="modal-head"><div><h3>Télécharger un planning hebdomadaire</h3><p class="modal-sub">Choisissez un formateur ou une classe. Le fichier CSV s’ouvre sur téléphone et dans Excel.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="field"><span>Planning à télécharger</span><select id="weeklyDownloadChoice" class="field-select"><option value="">Choisir…</option>'+teacherOptions+classOptions+'</select></label><div class="modal-actions"><button class="button button-light" id="cancelWeeklyDownload">Annuler</button><button class="button button-primary" id="confirmWeeklyDownload">Télécharger le planning</button></div>');
+    $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const name=parts.join(':');if(!kind||!name)return toast('Choisissez un formateur ou une classe.');downloadWeeklyCourses(kind,name);closeModal()}
+  }
+  $('#downloadWeek').addEventListener('click',openWeeklyDownload);
   $('#manageScheduleUploads').addEventListener('click', openScheduleUploads);
   $('#printInbox').addEventListener('click', openPrintInbox);
   $('#myPrintSpace').addEventListener('click', openMyPrintSpace);
