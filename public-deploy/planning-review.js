@@ -126,7 +126,7 @@ parseWeeklyMatrix=rows=>{
   if(headerIndex<0)return [];
   const header=rows[headerIndex].map(value=>canonicalDay(String(value||''))),out=[];
   for(const row of rows.slice(headerIndex+1)){
-    const time=String(row[0]||'').match(/(\d{1,2}\s*[h:]\s*\d{0,2})\s*[–—-]\s*(\d{1,2}\s*[h:]\s*\d{0,2})/i);
+    const time=planningTimeRanges(row[0])[0];
     if(!time)continue;
     for(let i=1;i<row.length;i++){
       const jour=header[i],raw=String(row[i]||'').trim();
@@ -140,7 +140,7 @@ parseWeeklyMatrix=rows=>{
       if(teacher)cours=cours.replace(teacher[0],' ');
       cours=cours.replace(/[|/:;,.·•]+/g,' ').replace(/\s+/g,' ').trim();
       if(/^P\.?\s*C\.?$/i.test(cours))cours='PHYSIQUE CHIMIE';
-      out.push({jour,debut:normalizeTime(time[1]),fin:normalizeTime(time[2]),cours:cours||raw,
+      out.push({jour,debut:time.start,fin:time.end,cours:cours||raw,
         formateur:teacher?.[0].trim()||'',salle:room?.[0].trim()||'À préciser',
         filiere:'',type:/labo|atelier/i.test(room?.[0]||'')?'Pratique':'Cours'});
     }
