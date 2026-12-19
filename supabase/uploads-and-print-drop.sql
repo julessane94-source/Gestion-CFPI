@@ -37,6 +37,8 @@ create table if not exists public.print_submissions (
   week_start date not null,
   uploaded_at timestamptz not null default now()
 );
+alter table public.print_submissions
+  add column if not exists copies integer not null default 1 check (copies between 1 and 500);
 create index if not exists print_submissions_week_idx on public.print_submissions(week_start);
 create index if not exists print_submissions_user_idx on public.print_submissions(user_id, week_start);
 alter table public.print_submissions enable row level security;

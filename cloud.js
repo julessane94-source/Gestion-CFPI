@@ -175,6 +175,8 @@
   $('#manageResources').addEventListener('click',manageResources);
   $('#presenceRequests').addEventListener('click',()=>openPresence(true));
   $('#myPresence').addEventListener('click',()=>openPresence(false));
+  $('.icon-button').addEventListener('click',()=>openPresence(currentProfile?.role==='chef_travaux'));
+
   function startOfCurrentWeek() {
     const date = new Date();
     date.setHours(0, 0, 0, 0);
@@ -199,7 +201,14 @@
       const { data } = await supabaseClient.from('profiles').select('id,full_name').in('id', userIds);
       names = new Map((data || []).map(profile => [profile.id, profile.full_name]));
     }
-    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span><button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager && (/pdf|image\/|wordprocessingml|spreadsheetml|ms-excel/i.test(file.mime_type||'') || /\.(pdf|docx|xlsx|xls|png|jpe?g)$/i.test(file.file_name)) ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button>` : ''}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    container.querySelectorAll('[data-print-now]').forEach(button => button.onclick = async () => {
+      const file=list.find(item=>item.id===button.dataset.printNow),printWindow=window.open('about:blank','_blank');
+      if(!printWindow)return toast('Autorisez les fenêtres surgissantes pour imprimer.');
+      const {data,error}=await supabaseClient.storage.from('print-submissions').createSignedUrl(file.storage_path,90);
+      if(error){printWindow.close();return toast('Document inaccessible pour impression.')}
+      try{const response=await fetch(data.signedUrl);if(!response.ok)throw Error('download');const blob=await response.blob(),objectUrl=URL.createObjectURL(blob),lower=file.file_name.toLowerCase();let content;if(lower.endsWith('.docx')&&window.mammoth){content=(await mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()})).value}else if(/\.(xlsx|xls)$/.test(lower)&&window.XLSX){const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});content=book.SheetNames.map(sheet=>'<h2>'+escapeHtml(sheet)+'</h2>'+XLSX.utils.sheet_to_html(book.Sheets[sheet])).join('<hr>')}else{content='<iframe title=\"Document à imprimer\" src=\"'+objectUrl+'\" style=\"width:100vw;height:90vh;border:0\"></iframe>'}printWindow.document.write('<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Impression CFPI</title><style>body{font:14px Arial;margin:20px}table{border-collapse:collapse}td,th{border:1px solid #888;padding:5px}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener(\"load\",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');printWindow.document.close();printWindow.onafterprint=()=>URL.revokeObjectURL(objectUrl)}catch{printWindow.close();toast('Impression impossible. Téléchargez le document puis imprimez-le.')}
+    });
     container.querySelectorAll('[data-print-download]').forEach(button => button.onclick = async () => {
       const file = list.find(item => item.id === button.dataset.printDownload);
       const { data, error } = await supabaseClient.storage.from('print-submissions').createSignedUrl(file.storage_path, 90);
@@ -220,8 +229,8 @@
 
   async function loadPrintFiles(container, manager) {
     const query = supabaseClient.from('print_submissions')
-      .select('id,user_id,file_name,storage_path,size_bytes,uploaded_at,week_start')
-      .eq('week_start', startOfCurrentWeek()).order('uploaded_at', { ascending: false });
+      .select('id,user_id,file_name,storage_path,size_bytes,copies,mime_type,uploaded_at,week_start')
+      .eq('week_start', startOfCurrentWeek()).order('uploaded_at', { ascending: true });
     const { data, error } = manager ? await query : await query.eq('user_id', currentProfile.id);
     if (error) {
       container.innerHTML = '<div class="error-list">Impossible de charger le dépôt. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>';
@@ -232,27 +241,31 @@
 
   async function openMyPrintSpace() {
     await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage dépôt différé', error));
-    openModal(`<div class="modal-head"><div><h3>Mon dépôt d’impression</h3><p class="modal-sub">Déposez vos documents à imprimer. Ils sont privés et conservés pour la semaine en cours.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="print-drop"><span>⇧</span><strong>Choisir un ou plusieurs fichiers</strong><small>PDF, Word, Excel ou images · 20 Mo maximum par fichier</small><input id="printFileInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"></label><div id="printUploadStatus"></div><div class="modal-note">Les fichiers de la semaine précédente sont supprimés automatiquement lors de la première ouverture cette semaine.</div><h4>Mes fichiers de cette semaine</h4><div id="printFileList"><p class="modal-sub">Chargement…</p></div>`);
+    openModal(`<div class="modal-head"><div><h3>Mon dépôt d’impression</h3><p class="modal-sub">Déposez vos documents à imprimer. Ils sont privés et conservés pour la semaine en cours.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="print-drop"><span>⇧</span><strong>Choisir un ou plusieurs fichiers</strong><small>PDF, Word, Excel ou images · 20 Mo maximum par fichier</small><input id="printFileInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"></label><div id="printFileQueue"></div><button class="button button-primary" id="sendPrintFiles" type="button" hidden>Envoyer les fichiers sélectionnés</button><div id="printUploadStatus"></div><div class="modal-note">Les fichiers de la semaine précédente sont supprimés automatiquement lors de la première ouverture cette semaine.</div><h4>Mes fichiers de cette semaine</h4><div id="printFileList"><p class="modal-sub">Chargement…</p></div>`);
     $('#closeModal').onclick = closeModal;
     const list = $('#printFileList'), input = $('#printFileInput');
     loadPrintFiles(list, false);
-    input.onchange = async () => {
-      const files = Array.from(input.files || []);
-      if (!files.length) return;
-      const status = $('#printUploadStatus');
-      status.innerHTML = `<p class="modal-sub">Envoi de ${files.length} fichier(s)…</p>`;
-      for (const file of files) {
-        if (file.size > 20 * 1024 * 1024) { status.insertAdjacentHTML('beforeend', `<div class="error-list">${escapeHtml(file.name)} dépasse 20 Mo.</div>`); continue; }
-        const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-100);
-        const path = `${currentProfile.id}/${startOfCurrentWeek()}/${crypto.randomUUID()}-${safeName}`;
-        const { error: uploadError } = await supabaseClient.storage.from('print-submissions').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
-        if (uploadError) { status.insertAdjacentHTML('beforeend', `<div class="error-list">Échec pour ${escapeHtml(file.name)}.</div>`); continue; }
-        const { error } = await supabaseClient.from('print_submissions').insert({ user_id: currentProfile.id, file_name: file.name, storage_path: path, mime_type: file.type || 'application/octet-stream', size_bytes: file.size, week_start: startOfCurrentWeek() });
-        if (error) { await supabaseClient.storage.from('print-submissions').remove([path]); status.insertAdjacentHTML('beforeend', `<div class="error-list">Impossible d’enregistrer ${escapeHtml(file.name)} dans le dépôt.</div>`); }
+    let selectedPrintFiles=[];
+    input.onchange = () => {
+      selectedPrintFiles=Array.from(input.files||[]);
+      const queue=$('#printFileQueue');
+      queue.innerHTML=selectedPrintFiles.map((file,index)=>`<div class="print-queue-row"><strong>${escapeHtml(file.name)}</strong><label>Nombre de copies<input type="number" min="1" max="500" value="1" data-print-copies="${index}"></label></div>`).join('');
+      $('#sendPrintFiles').hidden=!selectedPrintFiles.length;
+      $('#printUploadStatus').innerHTML='';
+    };
+    $('#sendPrintFiles').onclick=async()=>{
+      const button=$('#sendPrintFiles'),status=$('#printUploadStatus'),queue=$('#printFileQueue');button.disabled=true;button.textContent='Envoi en cours…';
+      for(let index=0;index<selectedPrintFiles.length;index++){
+        const file=selectedPrintFiles[index],copies=Number(queue.querySelector(`[data-print-copies="${index}"]`).value);
+        if(!Number.isInteger(copies)||copies<1||copies>500){status.insertAdjacentHTML('beforeend',`<div class="error-list">Indiquez entre 1 et 500 copies pour ${escapeHtml(file.name)}.</div>`);continue}
+        if(file.size>20*1024*1024){status.insertAdjacentHTML('beforeend',`<div class="error-list">${escapeHtml(file.name)} dépasse 20 Mo.</div>`);continue}
+        const safeName=file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g,'_').slice(-100),path=`${currentProfile.id}/${startOfCurrentWeek()}/${crypto.randomUUID()}-${safeName}`;
+        const {error:uploadError}=await supabaseClient.storage.from('print-submissions').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
+        if(uploadError){status.insertAdjacentHTML('beforeend',`<div class="error-list">Échec pour ${escapeHtml(file.name)}.</div>`);continue}
+        const {error}=await supabaseClient.from('print_submissions').insert({user_id:currentProfile.id,file_name:file.name,storage_path:path,mime_type:file.type||'application/octet-stream',size_bytes:file.size,week_start:startOfCurrentWeek(),copies});
+        if(error){await supabaseClient.storage.from('print-submissions').remove([path]);status.insertAdjacentHTML('beforeend',`<div class="error-list">Impossible d’enregistrer ${escapeHtml(file.name)}. Vérifiez que la migration du nombre de copies a été appliquée.</div>`)}
       }
-      input.value = '';
-      status.insertAdjacentHTML('beforeend', '<p class="pill-ok">Envoi terminé.</p>');
-      await loadPrintFiles(list, false);
+      input.value='';selectedPrintFiles=[];queue.innerHTML='';button.hidden=true;button.disabled=false;button.textContent='Envoyer les fichiers sélectionnés';status.insertAdjacentHTML('beforeend','<p class="pill-ok">Envoi terminé. Les fichiers sont classés du plus ancien au plus récent.</p>');await loadPrintFiles(list,false);
     };
   }
 

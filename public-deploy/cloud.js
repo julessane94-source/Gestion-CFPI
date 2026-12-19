@@ -2,6 +2,8 @@
    Le navigateur ne reçoit que la clé publishable ; les accès sont filtrés par RLS. */
 (() => {
   if (!remoteMode) return;
+  let presenceTimer = null;
+  const announcedPresence = new Set();
 
   const shell = document.querySelector('.app-shell');
   shell.style.display = 'none';
@@ -54,6 +56,8 @@
   logout.addEventListener('click', async () => { await supabaseClient.auth.signOut(); });
 
   function showLogin(message = '') {
+    if (presenceTimer) clearInterval(presenceTimer);
+    currentProfile = null;
     shell.style.display = 'none';
     logout.hidden = true;
     gate.style.display = 'grid';
@@ -67,6 +71,12 @@
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
     $('#manageUsers').hidden = !isManager;
+    $('#manageResources').hidden = !isManager;
+    $('#presenceRequests').hidden = !isManager;
+    $('#myPresence').hidden = isManager;
+    $('#manageScheduleUploads').hidden = !isManager;
+    $('#printInbox').hidden = !isManager;
+    $('#myPrintSpace').hidden = isManager;
     logout.hidden = false;
     const name = document.querySelector('.user-profile strong');
     const role = document.querySelector('.user-profile small');
@@ -85,19 +95,29 @@
   }
 
   async function manageUsers() {
-    openModal(`<div class="modal-head"><div><h3>Gestion des utilisateurs</h3><p class="modal-sub">Créez les comptes des formateurs et consultez les accès existants.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Nom complet</label><input name="full_name" autocomplete="name" required maxlength="120" placeholder="Ex. Aïssatou Diop"></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" autocomplete="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer le compte formateur</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement des comptes…</p></div>`);
+    openModal(`<div class="modal-head"><div><h3>Formateurs et comptes</h3><p class="modal-sub">Chaque formateur actif peut recevoir un seul compte, qui reste lié à son identité même lorsque le planning change.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addTeacherForm" class="form-grid"><div class="field"><label>Ajouter un formateur au répertoire</label><input name="full_name" required maxlength="120" placeholder="Nom du formateur"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter au répertoire</button></div></form><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Formateur sans compte</label><select name="teacher_id" id="teacherChoice" required></select></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer et affecter le compte</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement du répertoire…</p></div>`);
     $('#closeModal').onclick = closeModal;
     const result = $('#userAdminResult');
     const renderUsers = users => {
-      result.innerHTML = `<h4>Comptes formateurs <span>${users.length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${escapeHtml(user.email)}</small></span></div>`).join('')}</div>` : '<p class="modal-sub">Aucun compte formateur pour le moment.</p>'}`;
+      teachers = users;
+      const available = users.filter(user => user.active && !user.user_id);
+      $('#teacherChoice').innerHTML = available.map(user => `<option value="${user.id}">${escapeHtml(user.full_name)}</option>`).join('') || '<option value="">Ajoutez d’abord un formateur sans compte</option>';
+      $('#teacherAccountForm button[type="submit"]').disabled = !available.length;
+      result.innerHTML = `<h4>Répertoire des formateurs <span>${users.filter(user=>user.active).length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${user.active ? (user.email ? `Compte : ${escapeHtml(user.email)}` : 'Aucun compte affecté') : 'Retiré du répertoire'}</small></span>${user.active ? `<button class="button button-light" data-remove-teacher="${user.id}">Retirer</button>` : ''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun formateur pour le moment.</p>'}`;
+      result.querySelectorAll('[data-remove-teacher]').forEach(button=>button.onclick=async()=>{const user=users.find(item=>item.id===button.dataset.removeTeacher);if(!confirm(`Retirer ${user.full_name} du répertoire ? Son planning historique reste conservé.`))return;try{await run('remove_teacher',{teacher_id:user.id});await refresh()}catch(error){toast(error.message)}});
     };
     const run = async (action, payload = {}) => {
       const { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
-      if (error) throw new Error(data?.error || error.message || 'La gestion des comptes est indisponible.');
+      if (error) {
+        let details;
+        try { details = await error.context?.json(); } catch { /* La réponse peut ne pas contenir de JSON. */ }
+        throw new Error(details?.error || data?.error || error.message || 'La gestion des comptes est indisponible.');
+      }
       if (data?.error) throw new Error(data.error);
       return data;
     };
-    try { renderUsers((await run('list')).users || []); }
+    const refresh=async()=>renderUsers((await run('list')).users||[]);
+    try { await refresh(); }
     catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Vérifiez que la fonction sécurisée manage-teachers est déployée dans Supabase.</div>`; }
     $('#teacherAccountForm').onsubmit = async event => {
       event.preventDefault();
@@ -107,47 +127,225 @@
       submit.textContent = 'Création…';
       try {
         const values = Object.fromEntries(new FormData(form));
+        values.full_name = teachers.find(teacher=>teacher.id===values.teacher_id)?.full_name || '';
         await run('create', values);
         form.reset();
         toast('Compte formateur créé');
-        renderUsers((await run('list')).users || []);
+        await refresh();
       } catch (error) {
         result.insertAdjacentHTML('afterbegin', `<div class="error-list" style="margin-bottom:10px">${escapeHtml(error.message || 'Création impossible.')}</div>`);
       } finally { submit.disabled = false; submit.textContent = 'Créer le compte formateur'; }
     };
+    $('#addTeacherForm').onsubmit=async event=>{event.preventDefault();const full_name=new FormData(event.currentTarget).get('full_name');try{await run('add_teacher',{full_name});event.currentTarget.reset();await refresh();toast('Formateur ajouté au répertoire')}catch(error){result.insertAdjacentHTML('afterbegin',`<div class="error-list">${escapeHtml(error.message)}</div>`)}};
   }
+  async function manageResources() {
+    openModal(`<div class="modal-head"><div><h3>Salles et classes</h3><p class="modal-sub">Le répertoire est conservé indépendamment des emplois du temps.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addRoomForm" class="form-grid"><div class="field"><label>Nouvelle salle ou atelier</label><input name="name" required maxlength="100"></div><div class="field"><label>Type</label><input name="type" value="Salle de cours" required></div><div class="field"><label>Capacité (facultatif)</label><input name="capacity" placeholder="Ex. 24 places"></div><div class="field" style="align-self:end"><button class="button button-primary">Ajouter la salle</button></div></form><div id="resourceList">Chargement…</div>`);
+    $('#closeModal').onclick=closeModal;
+    const refresh=async()=>{const {data,error}=await supabaseClient.from('rooms').select('id,name,type,capacity').order('name');if(error){$('#resourceList').innerHTML='<div class="error-list">Impossible de charger les salles.</div>';return}rooms=data||[];$('#resourceList').innerHTML=`<h4>Salles (${rooms.length})</h4><div class="user-admin-list">${rooms.map(room=>`<div class="user-admin-row"><span><strong>${escapeHtml(room.name)}</strong><small>${escapeHtml(room.type)} · ${escapeHtml(room.capacity)}</small></span><button class="button button-light" data-remove-room="${room.id}">Retirer</button></div>`).join('')}</div><h4>Classes / filières (${classes.length})</h4><div class="user-admin-list">${classes.map(item=>`<div class="user-admin-row"><strong>${escapeHtml(item.name)}</strong></div>`).join('')||'<p class="modal-sub">Les classes seront recensées au prochain import de planning.</p>'}</div>`;$('#resourceList').querySelectorAll('[data-remove-room]').forEach(button=>button.onclick=async()=>{const room=rooms.find(item=>String(item.id)===button.dataset.removeRoom);if(!confirm(`Retirer ${room.name} du répertoire ? Les cours historiques restent conservés.`))return;const {error}=await supabaseClient.from('rooms').delete().eq('id',room.id);if(error)return toast('Impossible de retirer la salle');await refresh();render()})};
+    $('#addRoomForm').onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));const {error}=await supabaseClient.from('rooms').insert(values);if(error)return toast(error.code==='23505'?'Cette salle existe déjà.':'Ajout impossible.');event.currentTarget.reset();await refresh();render();toast('Salle ajoutée')};await refresh();
+  }
+  function todayLocalDate(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
+  async function requestUpcomingPresence(){
+    if(currentProfile?.role!=='chef_travaux')return;
+    const now=new Date(),today=weekdays[(new Date(now.toLocaleString('en-US',{timeZone:'Africa/Dakar'})).getDay()+6)%7],date=todayLocalDate(),minute=now.getTime()/60000;
+    const teachersByName=new Map(teachers.filter(item=>item.active).map(item=>[item.full_name,item.id]));
+    const requests=courses.filter(course=>course.jour===today&&minute<new Date(`${date}T${course.fin}:00+00:00`).getTime()/60000).map(course=>({course_id:course.id,session_date:date,teacher_id:teachersByName.get(course.formateur)})).filter(item=>item.teacher_id);
+    if(requests.length)await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true});
+  }
+  async function refreshPresenceAlerts(){
+    if(!currentProfile)return;
+    if(currentProfile.role==='chef_travaux'){await requestUpcomingPresence().catch(error=>console.warn('Demandes de présence indisponibles',error));return}
+    if(!currentProfile.teacher_id)return;
+    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).eq('session_date',todayLocalDate()).eq('status','pending');
+    if(error)return;
+    const pending=data||[];$('#myPresence').textContent=`✓ Confirmer ma présence${pending.length?` (${pending.length})`:''}`;
+    const fresh=pending.filter(item=>!announcedPresence.has(item.id));
+    fresh.forEach(item=>announcedPresence.add(item.id));
+    if(fresh.length)toast(`Nouvelle demande : confirmez votre présence pour ${fresh[0].courses?.cours||'votre cours'} en ${fresh[0].courses?.salle||'salle'}.`);
+  }
+  async function openPresence(manager){
+    if(manager)await requestUpcomingPresence();
+    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div><div id="presenceList">Chargement…</div>`);$('#closeModal').onclick=closeModal;
+    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)').eq('session_date',date).order('id');
+    if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations. La migration Supabase doit être appliquée.</div>';return}
+    const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
+    $('#presenceList').innerHTML=list.length?`<div class="user-admin-list">${list.map(item=>{const course=item.courses||{};return `<div class="user-admin-row"><span><strong>${escapeHtml(manager?(names.get(item.teacher_id)||course.formateur):`${course.debut} · ${course.cours}`)}</strong><small>${escapeHtml(course.salle||'')} · ${course.debut||''}–${course.fin||''} · ${item.status==='pending'?'En attente':item.status==='present'?'Présence confirmée':'Absent'}</small></span>${!manager&&item.status==='pending'?`<button class="button button-primary" data-presence="present" data-id="${item.id}">Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="${item.id}">Absent(e)</button>`:''}</div>`}).join('')}</div>`:'<p class="modal-sub">Aucune demande en attente. Le chef des travaux crée les demandes du jour en ouvrant son espace ; elles restent disponibles jusqu’à la fin du cours.</p>';
+    if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{const {error:updateError}=await supabaseClient.from('presence_confirmations').update({status:button.dataset.presence,answered_at:new Date().toISOString()}).eq('id',button.dataset.id);if(updateError)return toast('Réponse non enregistrée. Réessayez.');await openPresence(false);toast('Votre réponse a été transmise au chef des travaux')});
+  }
+  $('#manageResources').addEventListener('click',manageResources);
+  $('#presenceRequests').addEventListener('click',()=>openPresence(true));
+  $('#myPresence').addEventListener('click',()=>openPresence(false));
+  $('.icon-button').addEventListener('click',()=>openPresence(currentProfile?.role==='chef_travaux'));
+
+  function startOfCurrentWeek() {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  async function cleanupExpiredPrintFiles() {
+    const query = supabaseClient.from('print_submissions').select('id,storage_path').lt('week_start', startOfCurrentWeek());
+    const { data: expired, error } = currentProfile.role === 'chef_travaux' ? await query : await query.eq('user_id', currentProfile.id);
+    if (error || !expired?.length) return;
+    const { error: storageError } = await supabaseClient.storage.from('print-submissions').remove(expired.map(file => file.storage_path));
+    if (storageError) throw storageError;
+    const { error: deleteError } = await supabaseClient.from('print_submissions').delete().in('id', expired.map(file => file.id));
+    if (deleteError) throw deleteError;
+  }
+
+  async function renderPrintFiles(list, container, manager) {
+    const userIds = [...new Set(list.map(file => file.user_id))];
+    let names = new Map();
+    if (manager && userIds.length) {
+      const { data } = await supabaseClient.from('profiles').select('id,full_name').in('id', userIds);
+      names = new Map((data || []).map(profile => [profile.id, profile.full_name]));
+    }
+    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager && (/pdf|image\/|wordprocessingml|spreadsheetml|ms-excel/i.test(file.mime_type||'') || /\.(pdf|docx|xlsx|xls|png|jpe?g)$/i.test(file.file_name)) ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button>` : ''}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    container.querySelectorAll('[data-print-now]').forEach(button => button.onclick = async () => {
+      const file=list.find(item=>item.id===button.dataset.printNow),printWindow=window.open('about:blank','_blank');
+      if(!printWindow)return toast('Autorisez les fenêtres surgissantes pour imprimer.');
+      const {data,error}=await supabaseClient.storage.from('print-submissions').createSignedUrl(file.storage_path,90);
+      if(error){printWindow.close();return toast('Document inaccessible pour impression.')}
+      try{const response=await fetch(data.signedUrl);if(!response.ok)throw Error('download');const blob=await response.blob(),objectUrl=URL.createObjectURL(blob),lower=file.file_name.toLowerCase();let content;if(lower.endsWith('.docx')&&window.mammoth){content=(await mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()})).value}else if(/\.(xlsx|xls)$/.test(lower)&&window.XLSX){const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});content=book.SheetNames.map(sheet=>'<h2>'+escapeHtml(sheet)+'</h2>'+XLSX.utils.sheet_to_html(book.Sheets[sheet])).join('<hr>')}else{content='<iframe title=\"Document à imprimer\" src=\"'+objectUrl+'\" style=\"width:100vw;height:90vh;border:0\"></iframe>'}printWindow.document.write('<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Impression CFPI</title><style>body{font:14px Arial;margin:20px}table{border-collapse:collapse}td,th{border:1px solid #888;padding:5px}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener(\"load\",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');printWindow.document.close();printWindow.onafterprint=()=>URL.revokeObjectURL(objectUrl)}catch{printWindow.close();toast('Impression impossible. Téléchargez le document puis imprimez-le.')}
+    });
+    container.querySelectorAll('[data-print-download]').forEach(button => button.onclick = async () => {
+      const file = list.find(item => item.id === button.dataset.printDownload);
+      const { data, error } = await supabaseClient.storage.from('print-submissions').createSignedUrl(file.storage_path, 90);
+      if (error) return toast('Téléchargement impossible pour le moment');
+      window.open(data.signedUrl, '_blank', 'noopener');
+    });
+    container.querySelectorAll('[data-print-delete]').forEach(button => button.onclick = async () => {
+      const file = list.find(item => item.id === button.dataset.printDelete);
+      if (!window.confirm(`Supprimer « ${file.file_name} » ?`)) return;
+      const { error: storageError } = await supabaseClient.storage.from('print-submissions').remove([file.storage_path]);
+      if (storageError) return toast('Suppression impossible. Réessayez.');
+      const { error } = await supabaseClient.from('print_submissions').delete().eq('id', file.id);
+      if (error) return toast('Impossible de retirer le fichier de la liste.');
+      toast('Fichier supprimé');
+      manager ? openPrintInbox() : openMyPrintSpace();
+    });
+  }
+
+  async function loadPrintFiles(container, manager) {
+    const query = supabaseClient.from('print_submissions')
+      .select('id,user_id,file_name,storage_path,size_bytes,copies,mime_type,uploaded_at,week_start')
+      .eq('week_start', startOfCurrentWeek()).order('uploaded_at', { ascending: true });
+    const { data, error } = manager ? await query : await query.eq('user_id', currentProfile.id);
+    if (error) {
+      container.innerHTML = '<div class="error-list">Impossible de charger le dépôt. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>';
+      return;
+    }
+    await renderPrintFiles(data || [], container, manager);
+  }
+
+  async function openMyPrintSpace() {
+    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage dépôt différé', error));
+    openModal(`<div class="modal-head"><div><h3>Mon dépôt d’impression</h3><p class="modal-sub">Déposez vos documents à imprimer. Ils sont privés et conservés pour la semaine en cours.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="print-drop"><span>⇧</span><strong>Choisir un ou plusieurs fichiers</strong><small>PDF, Word, Excel ou images · 20 Mo maximum par fichier</small><input id="printFileInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"></label><div id="printFileQueue"></div><button class="button button-primary" id="sendPrintFiles" type="button" hidden>Envoyer les fichiers sélectionnés</button><div id="printUploadStatus"></div><div class="modal-note">Les fichiers de la semaine précédente sont supprimés automatiquement lors de la première ouverture cette semaine.</div><h4>Mes fichiers de cette semaine</h4><div id="printFileList"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    const list = $('#printFileList'), input = $('#printFileInput');
+    loadPrintFiles(list, false);
+    let selectedPrintFiles=[];
+    input.onchange = () => {
+      selectedPrintFiles=Array.from(input.files||[]);
+      const queue=$('#printFileQueue');
+      queue.innerHTML=selectedPrintFiles.map((file,index)=>`<div class="print-queue-row"><strong>${escapeHtml(file.name)}</strong><label>Nombre de copies<input type="number" min="1" max="500" value="1" data-print-copies="${index}"></label></div>`).join('');
+      $('#sendPrintFiles').hidden=!selectedPrintFiles.length;
+      $('#printUploadStatus').innerHTML='';
+    };
+    $('#sendPrintFiles').onclick=async()=>{
+      const button=$('#sendPrintFiles'),status=$('#printUploadStatus'),queue=$('#printFileQueue');button.disabled=true;button.textContent='Envoi en cours…';
+      for(let index=0;index<selectedPrintFiles.length;index++){
+        const file=selectedPrintFiles[index],copies=Number(queue.querySelector(`[data-print-copies="${index}"]`).value);
+        if(!Number.isInteger(copies)||copies<1||copies>500){status.insertAdjacentHTML('beforeend',`<div class="error-list">Indiquez entre 1 et 500 copies pour ${escapeHtml(file.name)}.</div>`);continue}
+        if(file.size>20*1024*1024){status.insertAdjacentHTML('beforeend',`<div class="error-list">${escapeHtml(file.name)} dépasse 20 Mo.</div>`);continue}
+        const safeName=file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g,'_').slice(-100),path=`${currentProfile.id}/${startOfCurrentWeek()}/${crypto.randomUUID()}-${safeName}`;
+        const {error:uploadError}=await supabaseClient.storage.from('print-submissions').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
+        if(uploadError){status.insertAdjacentHTML('beforeend',`<div class="error-list">Échec pour ${escapeHtml(file.name)}.</div>`);continue}
+        const {error}=await supabaseClient.from('print_submissions').insert({user_id:currentProfile.id,file_name:file.name,storage_path:path,mime_type:file.type||'application/octet-stream',size_bytes:file.size,week_start:startOfCurrentWeek(),copies});
+        if(error){await supabaseClient.storage.from('print-submissions').remove([path]);status.insertAdjacentHTML('beforeend',`<div class="error-list">Impossible d’enregistrer ${escapeHtml(file.name)}. Vérifiez que la migration du nombre de copies a été appliquée.</div>`)}
+      }
+      input.value='';selectedPrintFiles=[];queue.innerHTML='';button.hidden=true;button.disabled=false;button.textContent='Envoyer les fichiers sélectionnés';status.insertAdjacentHTML('beforeend','<p class="pill-ok">Envoi terminé. Les fichiers sont classés du plus ancien au plus récent.</p>');await loadPrintFiles(list,false);
+    };
+  }
+
+  async function openPrintInbox() {
+    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage dépôt différé', error));
+    openModal(`<div class="modal-head"><div><h3>Fichiers à imprimer</h3><p class="modal-sub">Documents déposés par les formateurs cette semaine.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="printFileList"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    await loadPrintFiles($('#printFileList'), true);
+  }
+
+  async function openScheduleUploads() {
+    openModal(`<div class="modal-head"><div><h3>Imports de planning</h3><p class="modal-sub">Révoquer un fichier retire du planning les cours issus de cet import.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="scheduleUploadList"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick = closeModal;
+    const box = $('#scheduleUploadList');
+    const { data, error } = await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,created_at').eq('status', 'active').order('created_at', { ascending: false });
+    if (error) { box.innerHTML = '<div class="error-list">Impossible de charger les imports. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>'; return; }
+    const show = rows => {
+      box.innerHTML = rows.length ? `<div class="user-admin-list">${rows.map(file => `<div class="user-admin-row"><span><strong>${escapeHtml(file.file_name)}</strong><small>${file.course_count} cours · ${new Date(file.created_at).toLocaleString('fr-FR')}</small></span><button class="button button-light" data-revoke-upload="${file.id}">Révoquer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun import actif.</p>';
+      box.querySelectorAll('[data-revoke-upload]').forEach(button => button.onclick = async () => {
+        const file = rows.find(item => item.id === button.dataset.revokeUpload);
+        if (!window.confirm(`Révoquer « ${file.file_name} » et retirer ses cours du planning ?`)) return;
+        const { error: removeError } = await supabaseClient.from('courses').delete().eq('upload_id', file.id);
+        if (removeError) return toast('Impossible de retirer les cours de cet import.');
+        const { error: revokeError } = await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', file.id);
+        if (revokeError) return toast('Cours retirés, mais statut de l’import non actualisé.');
+        courses = courses.filter(course => course.upload_id !== file.id);
+        render(); toast('Import révoqué'); await openScheduleUploads();
+      });
+    };
+    show(data || []);
+  }
+
+  $('#manageScheduleUploads').addEventListener('click', openScheduleUploads);
+  $('#printInbox').addEventListener('click', openPrintInbox);
+  $('#myPrintSpace').addEventListener('click', openMyPrintSpace);
   $('#manageUsers').addEventListener('click', manageUsers);
 
   async function loadSharedPlanning(session) {
     if (!session) return showLogin();
     if (cloudLoading) return;
     cloudLoading = true;
-    const { data: profile, error: profileError } = await supabaseClient.from('profiles').select('id,full_name,role').eq('id', session.user.id).single();
+    const { data: profile, error: profileError } = await supabaseClient.from('profiles').select('id,full_name,role,teacher_id').eq('id', session.user.id).single();
     if (profileError || !profile) {
       cloudLoading = false;
       await supabaseClient.auth.signOut();
       return showLogin('Ce compte n’est pas encore associé au planning. Contactez le chef des travaux.');
     }
-    const [courseResult, roomResult] = await Promise.all([
-      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type'),
-      supabaseClient.from('rooms').select('id,name,type,capacity').order('name')
+    const [courseResult, roomResult, teacherResult, classResult] = await Promise.all([
+      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'),
+      supabaseClient.from('rooms').select('id,name,type,capacity').order('name'),
+      supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name'),
+      supabaseClient.from('classes').select('id,name,active').order('name')
     ]);
     cloudLoading = false;
-    if (courseResult.error || roomResult.error) return showLogin('Impossible de charger le planning. Vérifiez la configuration de la base Supabase.');
+    if (courseResult.error || roomResult.error || teacherResult.error || classResult.error) return showLogin('Impossible de charger le planning. Appliquez les migrations SQL du répertoire des formateurs et des présences dans Supabase.');
     currentProfile = profile;
     courses = courseResult.data || [];
     rooms = roomResult.data || [];
+    teachers = teacherResult.data || [];
+    classes = classResult.data || [];
+    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage hebdomadaire différé', error));
     setRoleView();
     gate.style.display = 'none';
     shell.style.display = '';
     render();
+    if(presenceTimer)clearInterval(presenceTimer);
+    await refreshPresenceAlerts();
+    presenceTimer=setInterval(refreshPresenceAlerts,60000);
   }
 
   supabaseClient.auth.onAuthStateChange((_event, session) => {
     queueMicrotask(() => loadSharedPlanning(session));
   });
 
-  async function persistSharedCourses(items) {
+  async function persistSharedCourses(items, { replace = false } = {}) {
+    const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(Boolean))];
+    const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
+    if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name'});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=data||[]}
+    const teacherIdByName=new Map(teachers.map(item=>[item.full_name.trim().toLocaleLowerCase('fr'),item.id]));
+    if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
     const newRooms = [...new Set(items.map(item => item.salle))]
       .filter(name => !rooms.some(room => room.name === name))
       .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));
@@ -155,10 +353,36 @@
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
       if (error) throw error;
     }
-    const rows = items.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, filiere, type }));
-    const { data, error } = await supabaseClient.from('courses').insert(rows).select('id,jour,debut,fin,salle,cours,formateur,filiere,type');
-    if (error) throw error;
-    courses = [...courses, ...(data || [])];
+    if (replace) {
+      const { error: deleteError } = await supabaseClient.from('courses').delete().not('id', 'is', null);
+      if (deleteError) throw deleteError;
+      await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('status', 'active');
+    }
+    const groups = new Map();
+    for (const item of items) {
+      const fileName = item.upload_file_name || '';
+      if (!groups.has(fileName)) groups.set(fileName, []);
+      groups.get(fileName).push(item);
+    }
+    const saved = [];
+    for (const [fileName, group] of groups) {
+      let uploadId = null;
+      if (fileName) {
+        const { data: batch, error: batchError } = await supabaseClient.from('schedule_uploads')
+          .insert({ file_name: fileName, imported_by: currentProfile.id, course_count: group.length }).select('id').single();
+        if (batchError) throw batchError;
+        uploadId = batch.id;
+      }
+      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, teacher_id: teacherIdByName.get(String(formateur).trim().toLocaleLowerCase('fr')) || null, filiere, type, upload_id: uploadId }));
+      const { data, error } = await supabaseClient.from('courses').insert(rows)
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id');
+      if (error) {
+        if (uploadId) await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', uploadId);
+        throw error;
+      }
+      saved.push(...(data || []));
+    }
+    courses = replace ? saved : [...courses, ...saved];
     if (newRooms.length) rooms = [...rooms, ...newRooms];
     render();
   }
@@ -172,9 +396,11 @@
       button.disabled = true;
       button.textContent = 'Enregistrement…';
       try {
-        await persistSharedCourses(list);
+        const replace = $('#importMode').value === 'replace';
+        if (replace && !window.confirm('Remplacer tout le planning actuel par le fichier importé ? Cette opération mettra à jour le planning de tous les formateurs et de toutes les salles.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
+        await persistSharedCourses(list, { replace });
         closeModal();
-        toast(`${list.length} cours partagés avec succès`);
+        toast(replace ? `Planning remplacé par ${list.length} cours` : `${list.length} cours ajoutés au planning`);
       } catch (error) {
         button.disabled = false;
         button.textContent = 'Réessayer l’enregistrement';
