@@ -416,7 +416,7 @@
           if(deleteError)errorMessage=deleteError.message;
           else {removed=deleted?.length||0;const {data:removedUpload,error:uploadError}=await supabaseClient.from('schedule_uploads').delete().eq('id',file.id).eq('status','active').select('id').maybeSingle();if(uploadError||!removedUpload)errorMessage=uploadError?.message||'La fiche est introuvable ou déjà supprimée.'}
         }else errorMessage=rpcError.message;
-        if(errorMessage){button.disabled=false;button.textContent='Révoquer';box.insertAdjacentHTML('afterbegin','<div class="error-list">Révocation impossible : '+escapeHtml(errorMessage)+'.</div>');return}
+        if(errorMessage){button.disabled=false;button.textContent='Supprimer';box.insertAdjacentHTML('afterbegin','<div class="error-list">Suppression impossible : '+escapeHtml(errorMessage)+'.</div>');return}
         courses=courses.filter(course=>course.upload_id!==file.id);render();toast('Import supprimé · '+Number(removed||0)+' cours effacé(s) du planning');await openScheduleUploads();
       });
     };
