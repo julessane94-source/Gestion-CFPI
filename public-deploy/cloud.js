@@ -132,25 +132,29 @@
 
   function setRoleView() {
     const isManager = currentProfile.role === 'chef_travaux';
+    const isDirector = currentProfile.role === 'direction';
+    const canOversee = isManager || isDirector;
     $('#sampleBtn').hidden = !isManager;
     const downloadButton = $('#downloadWeek');
-    if (downloadButton) downloadButton.textContent = isManager ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
+    if (downloadButton) downloadButton.textContent = canOversee ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
     $('#importBtn').hidden = !isManager;
     $('#sideImport').hidden = !isManager;
-    $('#manageUsers').hidden = !isManager;
+    $('#manageUsers').hidden = !canOversee;
+    if (isDirector) $('#manageUsers').lastChild.textContent = 'Répertoire des formateurs';
     $('#manageResources').hidden = !isManager;
-    $('#presenceRequests').hidden = !isManager;
-    $('#myPresence').hidden = isManager;
-    $('#manageScheduleUploads').hidden = !isManager;
-    $('#printInbox').hidden = !isManager;
-    $('#myPrintSpace').hidden = isManager;
+    $('#presenceRequests').hidden = !canOversee;
+    $('#myPresence').hidden = canOversee;
+    $('#manageScheduleUploads').hidden = !canOversee;
+    $('#printInbox').hidden = !canOversee;
+    if (isDirector) { $('#manageScheduleUploads').lastChild.textContent = 'Historique des imports'; $('#printInbox').lastChild.textContent = 'Dépôts des formateurs'; }
+    $('#myPrintSpace').hidden = canOversee;
     logout.hidden = false;
     changePassword.hidden = false;
     const name = document.querySelector('.user-profile strong');
     const role = document.querySelector('.user-profile small');
     if (name) name.textContent = currentProfile.full_name || 'Utilisateur';
-    if (role) role.textContent = isManager ? 'Chef des travaux' : 'Formateur';
-    if (!isManager) {
+    if (role) role.textContent = isManager ? 'Chef des travaux' : isDirector ? 'Direction' : 'Formateur';
+    if (currentProfile.role === 'formateur') {
       const viewMode = $('#viewMode'), search = $('#search');
       if (viewMode) { viewMode.value = 'teachers'; viewMode.disabled = true; }
       if (search) { search.value = currentProfile.full_name || ''; search.disabled = true; }
@@ -162,19 +166,23 @@
       if (viewMode) viewMode.disabled = false;
       if (search) search.disabled = false;
       if (stats?.children[0]) stats.children[0].hidden = false;
+      if (isManager) $('#manageUsers').lastChild.textContent = 'Gestion des utilisateurs';
     }
   }
 
   async function manageUsers() {
-    openModal(`<div class="modal-head"><div><h3>Formateurs et comptes</h3><p class="modal-sub">Chaque formateur actif peut recevoir un seul compte, qui reste lié à son identité même lorsque le planning change.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addTeacherForm" class="form-grid"><div class="field"><label>Ajouter un formateur au répertoire</label><input name="full_name" required maxlength="120" placeholder="Nom du formateur"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter au répertoire</button></div></form><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Formateur sans compte</label><select name="teacher_id" id="teacherChoice" required></select></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer et affecter le compte</button></div></form><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement du répertoire…</p></div>`);
+    if (currentProfile?.role === 'direction') return openTeacherOversight();
+    openModal(`<div class="modal-head"><div><h3>Formateurs et comptes</h3><p class="modal-sub">Chaque formateur actif peut recevoir un seul compte, qui reste lié à son identité même lorsque le planning change.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addTeacherForm" class="form-grid"><div class="field"><label>Ajouter un formateur au répertoire</label><input name="full_name" required maxlength="120" placeholder="Nom du formateur"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter au répertoire</button></div></form><form id="teacherAccountForm"><div class="form-grid"><div class="field"><label>Formateur sans compte</label><select name="teacher_id" id="teacherChoice" required></select></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" required placeholder="formateur@cfpisedhiou.sn"></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" minlength="8" required placeholder="Au moins 8 caractères"></div></div><div class="modal-actions"><button class="button button-primary" type="submit">Créer et affecter le compte</button></div></form><details class="director-account-create"><summary>Créer le compte de la directrice</summary><p class="modal-sub">Accès complet de supervision au planning, aux présences et aux dépôts.</p><form id="directorAccountForm" class="form-grid"><div class="field"><label>Nom complet</label><input name="full_name" required minlength="2" maxlength="120"></div><div class="field"><label>Adresse e-mail</label><input name="email" type="email" required></div><div class="field full"><label>Mot de passe provisoire</label><input name="password" type="password" minlength="8" required></div><div class="field full"><button class="button button-light" type="submit">Créer un compte Direction</button></div></form></details><div id="userAdminResult" class="user-admin-result"><p class="modal-sub">Chargement du répertoire…</p></div>`);
     $('#closeModal').onclick = closeModal;
     const result = $('#userAdminResult');
-    const renderUsers = users => {
+    const renderUsers = (users, directors = []) => {
       teachers = users;
       const available = users.filter(user => user.active && !user.user_id);
       $('#teacherChoice').innerHTML = available.map(user => `<option value="${user.id}">${escapeHtml(user.full_name)}</option>`).join('') || '<option value="">Ajoutez d’abord un formateur sans compte</option>';
       $('#teacherAccountForm button[type="submit"]').disabled = !available.length;
       result.innerHTML = `<h4>Répertoire des formateurs <span>${users.filter(user=>user.active).length}</span></h4>${users.length ? `<div class="user-admin-list">${users.map(user => `<div class="user-admin-row"><span class="avatar">${escapeHtml(user.full_name.split(/\s+/).map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><span><strong>${escapeHtml(user.full_name)}</strong><small>${user.active ? (user.email ? `Compte : ${escapeHtml(user.email)}` : 'Aucun compte affecté') : 'Retiré du répertoire'}</small></span>${user.active ? `<button class="button button-light" data-edit-teacher="${user.id}">Modifier</button><button class="button button-light" data-remove-teacher="${user.id}">Retirer</button>` : ''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun formateur pour le moment.</p>'}`;
+      const directorRows=directors.map(person=>'<div class="user-admin-row"><span><strong>'+escapeHtml(person.full_name)+'</strong><small>'+escapeHtml(person.email||'Compte Direction')+'</small></span></div>').join('');
+      if(directorRows)result.insertAdjacentHTML('beforeend','<h4>Comptes de direction ('+directors.length+')</h4><div class="user-admin-list">'+directorRows+'</div>');
       result.querySelectorAll('[data-edit-teacher]').forEach(button=>button.onclick=()=>{const user=users.find(item=>item.id===button.dataset.editTeacher);openModal(`<div class="modal-head"><div><h3>Modifier le formateur</h3><p class="modal-sub">La modification sera appliquée à son compte et à ses cours enregistrés.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="editTeacherForm"><div class="field"><label>Nom complet</label><input name="full_name" required maxlength="120" minlength="2" value="${escapeHtml(user.full_name)}"></div><div id="editTeacherError" style="margin-top:10px"></div><div class="modal-actions"><button class="button button-light" type="button" id="cancelTeacherEdit">Annuler</button><button class="button button-primary" type="submit">Enregistrer</button></div></form>`);$('#closeModal').onclick=closeModal;$('#cancelTeacherEdit').onclick=closeModal;$('#editTeacherForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,submit=form.querySelector('button[type="submit"]'),full_name=new FormData(form).get('full_name').trim();submit.disabled=true;try{await run('edit_teacher',{teacher_id:user.id,full_name});closeModal();await refresh();toast('Formateur modifié')}catch(error){$('#editTeacherError').innerHTML=`<div class="error-list">${escapeHtml(error.message)}</div>`}finally{submit.disabled=false}}});
       result.querySelectorAll('[data-remove-teacher]').forEach(button=>button.onclick=async()=>{const user=users.find(item=>item.id===button.dataset.removeTeacher);if(!confirm(`Retirer ${user.full_name} du répertoire ? Son planning historique reste conservé.`))return;try{await run('remove_teacher',{teacher_id:user.id});await refresh()}catch(error){toast(error.message)}});
     };
@@ -196,7 +204,7 @@
       if (result.data?.error) throw new Error(result.data.error);
       return result.data;
     };
-    const refresh=async()=>renderUsers((await run('list')).users||[]);
+    const refresh=async()=>{const data=await run('list');renderUsers(data.users||[],data.directors||[])};
     try { await refresh(); }
     catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Si le problème persiste après reconnexion, redéployez la fonction sécurisée manage-teachers dans Supabase.</div>`; }
     $('#teacherAccountForm').onsubmit = async event => {
@@ -216,7 +224,17 @@
         result.insertAdjacentHTML('afterbegin', `<div class="error-list" style="margin-bottom:10px">${escapeHtml(error.message || 'Création impossible.')}</div>`);
       } finally { submit.disabled = false; submit.textContent = 'Créer le compte formateur'; }
     };
+    $('#directorAccountForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type="submit"]'),values=Object.fromEntries(new FormData(form));button.disabled=true;button.textContent='Création…';try{await run('create_director',values);form.reset();toast('Compte Direction créé');await refresh()}catch(error){const message=document.createElement('div');message.className='error-list';message.textContent=error.message||'Création impossible.';result.prepend(message)}finally{button.disabled=false;button.textContent='Créer un compte Direction'}};
     $('#addTeacherForm').onsubmit=async event=>{event.preventDefault();const full_name=new FormData(event.currentTarget).get('full_name');try{await run('add_teacher',{full_name});event.currentTarget.reset();await refresh();toast('Formateur ajouté au répertoire')}catch(error){result.insertAdjacentHTML('afterbegin',`<div class="error-list">${escapeHtml(error.message)}</div>`)}};
+  }
+
+  async function openTeacherOversight() {
+    openModal(`<div class="modal-head"><div><h3>Répertoire des formateurs</h3><p class="modal-sub">Vue de supervision · les modifications sont réservées au chef des travaux.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="directorTeacherList">Chargement…</div>`);
+    $('#closeModal').onclick = closeModal;
+    const box = $('#directorTeacherList'), { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action: 'list' } });
+    if (error || data?.error) { box.innerHTML = `<div class="error-list">Lecture du répertoire impossible : ${escapeHtml(data?.error || error.message)}</div>`; return; }
+    teachers = data.users || [];
+    box.innerHTML = `${teachers.length ? `<h4>Formateurs (${teachers.filter(teacher=>teacher.active).length})</h4><div class="user-admin-list">${teachers.map(teacher=>`<div class="user-admin-row"><span class="avatar">${escapeHtml(teacher.full_name.split(/\s+/).map(part=>part[0]||'').join('').slice(0,2).toUpperCase())}</span><span><strong>${escapeHtml(teacher.full_name)}</strong><small>${teacher.active?'Actif':'Retiré'} · ${escapeHtml(teacher.email || 'Aucun compte lié')}</small></span></div>`).join('')}</div>`:'<p class="modal-sub">Aucun formateur au répertoire.</p>'}${data.directors?.length?`<h4>Comptes de direction (${data.directors.length})</h4><div class="user-admin-list">${data.directors.map(person=>`<div class="user-admin-row"><span><strong>${escapeHtml(person.full_name)}</strong><small>${escapeHtml(person.email)}</small></span></div>`).join('')}</div>`:''}`;
   }
   async function manageResources() {
     openModal(`<div class="modal-head"><div><h3>Salles et classes</h3><p class="modal-sub">Le répertoire est conservé indépendamment des emplois du temps. Ajoutez ici une classe qui ne figure pas encore dans un planning.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addRoomForm" class="form-grid"><div class="field"><label>Nouvelle salle ou atelier</label><input name="name" required maxlength="100"></div><div class="field"><label>Type</label><input name="type" value="Salle de cours" required></div><div class="field"><label>Capacité (facultatif)</label><input name="capacity" placeholder="Ex. 24 places"></div><div class="field" style="align-self:end"><button class="button button-primary">Ajouter la salle</button></div></form><form id="addClassForm" class="form-grid" style="margin-top:14px"><div class="field"><label>Ajouter une classe / filière</label><input name="name" required maxlength="120" placeholder="Ex. CAP2 ELEC, BT1 Génie civil"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter la classe</button></div></form><div id="resourceList">Chargement…</div>`);
@@ -242,6 +260,7 @@
   async function refreshPresenceAlerts(){
     if(!currentProfile)return;
     if(currentProfile.role==='chef_travaux'){await requestUpcomingPresence().catch(error=>console.warn('Demandes de présence indisponibles',error));return}
+    if(currentProfile.role==='direction')return;
     if(!currentProfile.teacher_id)return;
     const {data,error}=await supabaseClient.from('presence_confirmations').select('id,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).eq('session_date',todayLocalDate()).eq('status','pending');
     if(error){const message=error.message||'Erreur de lecture Supabase';if(message!==presenceReadError){presenceReadError=message;toast(`Demandes de présence non chargées : ${message}`)}return}
@@ -252,9 +271,9 @@
     if(fresh.length)toast(`Nouvelle demande : confirmez votre présence pour ${fresh[0].courses?.cours||'votre cours'} en ${fresh[0].courses?.salle||'salle'}.`);
   }
   async function openPresence(manager){
-    let created=0,sendError='';if(manager){try{created=await requestUpcomingPresence()}catch(error){sendError=error.message}}
-    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div>${manager?'<button class=\"button button-primary\" id=\"sendPresenceRequests\" type=\"button\">Envoyer / actualiser les demandes de présence</button>':''}<div id=\"presenceSendStatus\"></div><div id=\"presenceList\">Chargement…</div>`);$('#closeModal').onclick=closeModal;
-    if(manager){const status=$('#presenceSendStatus');if(sendError)status.innerHTML='<div class="error-list">'+escapeHtml(sendError)+'</div>';else if(created||presenceNeedsAssignment)status.innerHTML='<p class="pill-ok">'+created+' demande(s) préparée(s) pour les formateurs.'+(presenceNeedsAssignment?'<br>'+presenceNeedsAssignment+' cours conservé(s) dans le planning, mais sans formateur associé. Complétez leur affectation pour demander la présence.':'')+'</p>';$('#sendPresenceRequests').onclick=async()=>{const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';try{const count=await requestUpcomingPresence();await openPresence(true);toast(count?count+' demande(s) disponibles dans les espaces formateurs.':'Aucune demande envoyée; consultez le détail ci-dessus.')}catch(err){status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>'}finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}}}
+    manager=currentProfile?.role!=='formateur';const canManage=currentProfile?.role==='chef_travaux';let created=0,sendError='';if(canManage){try{created=await requestUpcomingPresence()}catch(error){sendError=error.message}}
+    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div>${canManage?'<button class=\"button button-primary\" id=\"sendPresenceRequests\" type=\"button\">Envoyer / actualiser les demandes de présence</button>':''}<div id=\"presenceSendStatus\"></div><div id=\"presenceList\">Chargement…</div>`);$('#closeModal').onclick=closeModal;
+    if(canManage){const status=$('#presenceSendStatus');if(sendError)status.innerHTML='<div class="error-list">'+escapeHtml(sendError)+'</div>';else if(created||presenceNeedsAssignment)status.innerHTML='<p class="pill-ok">'+created+' demande(s) préparée(s) pour les formateurs.'+(presenceNeedsAssignment?'<br>'+presenceNeedsAssignment+' cours conservé(s) dans le planning, mais sans formateur associé. Complétez leur affectation pour demander la présence.':'')+'</p>';$('#sendPresenceRequests').onclick=async()=>{const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';try{const count=await requestUpcomingPresence();await openPresence(true);toast(count?count+' demande(s) disponibles dans les espaces formateurs.':'Aucune demande envoyée; consultez le détail ci-dessus.')}catch(err){status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>'}finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}}}
     const {data,error}=await supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)').eq('session_date',date).order('id');
     if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations : '+escapeHtml(error.message||'erreur Supabase')+'.</div>';return}
     const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
@@ -274,6 +293,7 @@
   }
 
   async function cleanupExpiredPrintFiles() {
+    if (currentProfile.role === 'direction') return;
     const query = supabaseClient.from('print_submissions').select('id,storage_path').lt('week_start', startOfCurrentWeek());
     const { data: expired, error } = currentProfile.role === 'chef_travaux' ? await query : await query.eq('user_id', currentProfile.id);
     if (error || !expired?.length) return;
@@ -291,6 +311,7 @@
       names = new Map((data || []).map(profile => [profile.id, profile.full_name]));
     }
     container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager && (/pdf|image\/|wordprocessingml|spreadsheetml|ms-excel/i.test(file.mime_type||'') || /\.(pdf|docx|xlsx|xls|png|jpe?g)$/i.test(file.file_name)) ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button>` : ''}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    if (currentProfile?.role === 'direction') container.querySelectorAll('[data-print-delete]').forEach(button => button.remove());
     container.querySelectorAll('[data-print-now]').forEach(button => button.onclick = async () => {
       const file=list.find(item=>item.id===button.dataset.printNow),printWindow=window.open('about:blank','_blank');
       if(!printWindow)return toast('Autorisez les fenêtres surgissantes pour imprimer.');
@@ -366,13 +387,14 @@
   }
 
   async function openScheduleUploads() {
-    openModal(`<div class="modal-head"><div><h3>Imports de planning</h3><p class="modal-sub">Révoquer un fichier retire du planning les cours issus de cet import.</p></div><button class="close-modal" id="closeModal">×</button></div><div id="scheduleUploadList"><p class="modal-sub">Chargement…</p></div>`);
+    openModal(`<div class="modal-head"><div><h3>Imports de planning</h3><p class="modal-sub">${currentProfile?.role==='chef_travaux'?'Révoquer un fichier retire du planning les cours issus de cet import.':'Historique des fichiers qui ont servi à mettre à jour le planning.'}</p></div><button class="close-modal" id="closeModal">×</button></div><div id="scheduleUploadList"><p class="modal-sub">Chargement…</p></div>`);
     $('#closeModal').onclick = closeModal;
     const box = $('#scheduleUploadList');
     const { data, error } = await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,status,created_at').order('created_at', { ascending: false });
     if (error) { box.innerHTML = '<div class="error-list">Impossible de charger les fiches de planning : '+escapeHtml(error.message||'erreur Supabase')+'. Vérifiez la migration uploads-and-print-drop.sql et les droits chef_travaux.</div>'; return; }
     const show = rows => {
       box.innerHTML = rows.length ? `<div class="user-admin-list">${rows.map(file => `<div class="user-admin-row"><span><strong>${escapeHtml(file.file_name)}</strong><small>${file.course_count} cours · ${new Date(file.created_at).toLocaleString('fr-FR')} · ${file.status==='active'?'Actif':'Révoqué'}</small></span>${file.status==='active'?`<button class="button button-light" data-revoke-upload="${file.id}">Révoquer</button>`:''}</div>`).join('')}</div>` : '<p class="modal-sub">Aucun import actif.</p>';
+      if (currentProfile?.role === 'direction') box.querySelectorAll('[data-revoke-upload]').forEach(button => button.remove());
       box.querySelectorAll('[data-revoke-upload]').forEach(button => button.onclick = async () => {
         const file=rows.find(item=>item.id===button.dataset.revokeUpload);
         if(!file||!window.confirm('Révoquer « '+file.file_name+' » et retirer ses cours du planning ?'))return;
@@ -407,7 +429,7 @@
     doc.save(`emploi-${kind==='teacher'?'formateur':'classe'}-${safeName}-${key(monday)}.pdf`)
   }
   function openWeeklyDownload(){
-    if(currentProfile?.role!=='chef_travaux'){downloadWeeklyCourses('teacher',currentProfile.full_name);return}
+    if(currentProfile?.role==='formateur'){downloadWeeklyCourses('teacher',currentProfile.full_name);return}
     const teacherOptions=teachers.filter(t=>t.active).map(t=>'<option value="teacher:'+escapeHtml(t.full_name)+'">Formateur · '+escapeHtml(t.full_name)+'</option>').join(''),classOptions=[...new Set([...classes.map(c=>c.name),...courses.map(c=>c.filiere)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>'<option value="class:'+escapeHtml(name)+'">Classe · '+escapeHtml(name)+'</option>').join('');
     openModal('<div class="modal-head"><div><h3>Télécharger un planning hebdomadaire</h3><p class="modal-sub">Choisissez un formateur ou une classe. Le fichier CSV s’ouvre sur téléphone et dans Excel.</p></div><button class="close-modal" id="closeModal">×</button></div><label class="field"><span>Planning à télécharger</span><select id="weeklyDownloadChoice" class="field-select"><option value="">Choisir…</option>'+teacherOptions+classOptions+'</select></label><div class="modal-actions"><button class="button button-light" id="cancelWeeklyDownload">Annuler</button><button class="button button-primary" id="confirmWeeklyDownload">Télécharger le planning</button></div>');
     $('#closeModal').onclick=closeModal;$('#cancelWeeklyDownload').onclick=closeModal;$('#confirmWeeklyDownload').onclick=()=>{const [kind,...parts]=$('#weeklyDownloadChoice').value.split(':');const name=parts.join(':');if(!kind||!name)return toast('Choisissez un formateur ou une classe.');downloadWeeklyCourses(kind,name);closeModal()}

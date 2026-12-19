@@ -32,11 +32,29 @@ Deno.serve(async request => {
     return respond({ error: expired ? 'Connexion expirée. Reconnectez-vous.' : 'Impossible de vérifier votre session auprès de Supabase. Réessayez dans un instant.' }, expired ? 401 : 503);
   }
   const { data: profile, error: profileError } = await caller.from('profiles').select('role').eq('id', authData.user.id).single();
-  if (profileError || profile?.role !== 'chef_travaux') return respond({ error: 'Accès réservé au chef des travaux.' }, 403);
+  if (profileError || !['chef_travaux', 'direction'].includes(profile?.role || '')) return respond({ error: 'Accès réservé à la direction et au chef des travaux.' }, 403);
 
   const admin = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
   try {
     const body = await request.json();
+    if (profile.role === 'direction' && body.action !== 'list') return respond({ error: 'La direction dispose d’un accès de consultation uniquement.' }, 403);
+    if (body.action === 'create_director') {
+      const fullName = String(body.full_name || '').trim().replace(/\s+/g, ' ');
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const emailParts = email.split('@');
+      if (fullName.length < 2 || fullName.length > 120) return respond({ error: 'Saisissez le nom complet de la directrice.' }, 400);
+      if (emailParts.length !== 2 || !emailParts[0] || !emailParts[1].includes('.') || email.includes(' ')) return respond({ error: 'Saisissez une adresse e-mail valide.' }, 400);
+      if (password.length < 8) return respond({ error: 'Le mot de passe provisoire doit contenir au moins 8 caractères.' }, 400);
+      const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
+      if (error) return respond({ error: error.message.includes('already been registered') ? 'Cette adresse e-mail possède déjà un compte.' : 'Supabase n’a pas pu créer ce compte. Vérifiez les règles de mot de passe.' }, 400);
+      const { error: profileUpdateError } = await admin.from('profiles').update({ full_name: fullName, role: 'direction', teacher_id: null }).eq('id', data.user.id);
+      if (profileUpdateError) {
+        await admin.auth.admin.deleteUser(data.user.id);
+        return respond({ error: 'Compte créé, mais le profil Direction n’a pas pu être enregistré. Appliquez d’abord la migration direction-role.sql dans Supabase.' }, 500);
+      }
+      return respond({ user: { id: data.user.id, full_name: fullName, email, role: 'direction' } }, 201);
+    }
     if (body.action === 'create') {
       const fullName = String(body.full_name || '').trim();
       const email = String(body.email || '').trim().toLowerCase();
@@ -71,7 +89,12 @@ Deno.serve(async request => {
         if (batch.users.length < 1000) break;
       }
       const emailById = new Map(users.map(user => [user.id, user.email || '']));
-      return respond({ users: (profiles || []).map(item => ({ ...item, email: emailById.get(item.user_id) || '' })) });
+      const { data: directorProfiles, error: directorError } = await admin.from('profiles').select('id,full_name,role').eq('role', 'direction');
+      if (directorError) return respond({ error: `Lecture des comptes Direction impossible : ${directorError.message}` }, 500);
+      return respond({
+        users: (profiles || []).map(item => ({ ...item, email: emailById.get(item.user_id) || '' })),
+        directors: (directorProfiles || []).map(item => ({ ...item, email: emailById.get(item.id) || '' })),
+      });
     }
     if (body.action === 'add_teacher') {
       const fullName = String(body.full_name || '').trim();
