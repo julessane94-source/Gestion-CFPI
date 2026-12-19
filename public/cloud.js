@@ -123,13 +123,14 @@
     if (!isManager) {
       const viewMode = $('#viewMode'), search = $('#search');
       if (viewMode) { viewMode.value = 'teachers'; viewMode.disabled = true; }
-      if (search) search.value = currentProfile.full_name || '';
+      if (search) { search.value = currentProfile.full_name || ''; search.disabled = true; }
       searchQuery = currentProfile.full_name;
       const stats = $('.stats');
       if (stats?.children[0]) stats.children[0].hidden = true;
     } else {
-      const viewMode = $('#viewMode'), stats = $('.stats');
+      const viewMode = $('#viewMode'), search = $('#search'), stats = $('.stats');
       if (viewMode) viewMode.disabled = false;
+      if (search) search.disabled = false;
       if (stats?.children[0]) stats.children[0].hidden = false;
     }
   }
@@ -350,7 +351,9 @@
   function csvCell(value){return '"'+String(value??'').replace(/"/g,'""')+'"'}
   function downloadWeeklyCourses(kind,name){
     const monday=new Date(selectedDate);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));
-    const rows=courses.filter(course=>kind==='teacher'?course.formateur===name:course.filiere===name).sort((a,b)=>weekdays.indexOf(a.jour)-weekdays.indexOf(b.jour)||a.debut.localeCompare(b.debut));
+    const teacherId=kind==='teacher'?(currentProfile?.role==='formateur'?currentProfile.teacher_id:teachers.find(teacher=>teacher.full_name===name)?.id):null;
+    const teacherName=name.trim().toLocaleLowerCase('fr');
+    const rows=courses.filter(course=>kind==='teacher'?(teacherId?(course.teacher_id===teacherId||(!course.teacher_id&&course.formateur?.trim().toLocaleLowerCase('fr')===teacherName)):course.formateur?.trim().toLocaleLowerCase('fr')===teacherName):course.filiere?.trim().toLocaleLowerCase('fr')===teacherName).sort((a,b)=>weekdays.indexOf(a.jour)-weekdays.indexOf(b.jour)||a.debut.localeCompare(b.debut));
     if(!rows.length){toast('Aucun cours planifié pour ce choix.');return}
     const header=['Date','Jour','Début','Fin','Classe / filière','Cours','Formateur','Salle','Type'];
     const lines=rows.map(course=>{const dayIndex=weekdays.indexOf(course.jour),date=new Date(monday);date.setDate(monday.getDate()+dayIndex);const iso=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())).toISOString().slice(0,10);return [iso,course.jour,course.debut,course.fin,course.filiere,course.cours,course.formateur,course.salle,course.type].map(csvCell).join(';')});
