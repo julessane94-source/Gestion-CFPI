@@ -173,10 +173,11 @@
   }
 
   const hoursReviewButton=document.createElement('button');
-  hoursReviewButton.className='nav';
+  hoursReviewButton.id='reviewScheduleHours';
+  hoursReviewButton.className='button button-light';
   hoursReviewButton.hidden=true;
-  hoursReviewButton.innerHTML='<span class="nav-icon">◷</span>Vérifier les créneaux';
-  $('#manageScheduleUploads').insertAdjacentElement('afterend',hoursReviewButton);
+  hoursReviewButton.innerHTML='<span>◷</span> Vérifier les créneaux';
+  $('.heading-actions').append(hoursReviewButton);
   hoursReviewButton.onclick=openHoursReview;
 
   function openHoursReview(){
@@ -461,6 +462,10 @@
   async function openScheduleUploads() {
     openModal(`<div class="modal-head"><div><h3>Imports de planning</h3><p class="modal-sub">${currentProfile?.role==='chef_travaux'?'Supprimer un import efface sa fiche et retire du planning les cours associés.':'Imports actuellement actifs dans le planning.'}</p></div><button class="close-modal" id="closeModal">×</button></div><div id="scheduleUploadList"><p class="modal-sub">Chargement…</p></div>`);
     $('#closeModal').onclick = closeModal;
+    if(currentProfile?.role==='chef_travaux'){
+      $('#scheduleUploadList').insertAdjacentHTML('beforebegin','<div class="modal-actions"><button class="button button-light" id="reviewImportHours">Vérifier les créneaux</button></div>');
+      $('#reviewImportHours').onclick=openHoursReview;
+    }
     const box = $('#scheduleUploadList');
     const { data, error } = await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,status,created_at').eq('status','active').order('created_at', { ascending: false });
     if (error) { box.innerHTML = '<div class="error-list">Impossible de charger les fiches de planning : '+escapeHtml(error.message||'erreur Supabase')+'. Vérifiez la migration uploads-and-print-drop.sql et les droits chef_travaux.</div>'; return; }
