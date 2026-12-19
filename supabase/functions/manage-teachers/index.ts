@@ -18,10 +18,19 @@ Deno.serve(async request => {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const authorization = request.headers.get('Authorization');
   if (!url || !anonKey || !serviceKey || !authorization) return respond({ error: 'Configuration Supabase incomplète.' }, 500);
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!token) return respond({ error: 'Jeton de connexion manquant. Reconnectez-vous.' }, 401);
 
-  const caller = createClient(url, anonKey, { global: { headers: { Authorization: authorization } } });
-  const { data: authData, error: authError } = await caller.auth.getUser();
-  if (authError || !authData.user) return respond({ error: 'Connexion expirée. Reconnectez-vous.' }, 401);
+  const caller = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { data: authData, error: authError } = await caller.auth.getUser(token);
+  if (authError || !authData.user) {
+    console.warn('manage-teachers: session validation failed', authError?.status, authError?.code);
+    const expired = authError?.status === 401 || authError?.code === 'bad_jwt' || !authData?.user;
+    return respond({ error: expired ? 'Connexion expirée. Reconnectez-vous.' : 'Impossible de vérifier votre session auprès de Supabase. Réessayez dans un instant.' }, expired ? 401 : 503);
+  }
   const { data: profile, error: profileError } = await caller.from('profiles').select('role').eq('id', authData.user.id).single();
   if (profileError || profile?.role !== 'chef_travaux') return respond({ error: 'Accès réservé au chef des travaux.' }, 403);
 

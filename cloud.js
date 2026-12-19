@@ -149,18 +149,26 @@
       result.querySelectorAll('[data-remove-teacher]').forEach(button=>button.onclick=async()=>{const user=users.find(item=>item.id===button.dataset.removeTeacher);if(!confirm(`Retirer ${user.full_name} du répertoire ? Son planning historique reste conservé.`))return;try{await run('remove_teacher',{teacher_id:user.id});await refresh()}catch(error){toast(error.message)}});
     };
     const run = async (action, payload = {}) => {
-      const { data, error } = await supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
-      if (error) {
-        let details;
-        try { details = await error.context?.json(); } catch { /* La réponse peut ne pas contenir de JSON. */ }
-        throw new Error(details?.error || data?.error || error.message || 'La gestion des comptes est indisponible.');
+      const invoke = () => supabaseClient.functions.invoke('manage-teachers', { body: { action, ...payload } });
+      const failureDetails = async error => { try { return await error.context?.json(); } catch { return null; } };
+      let result = await invoke();
+      if (result.error) {
+        let details = await failureDetails(result.error);
+        const unauthorized = result.error.context?.status === 401 || /connexion expirée|jeton de connexion/i.test(details?.error || '');
+        if (unauthorized) {
+          const { data: refreshed, error: refreshError } = await supabaseClient.auth.refreshSession();
+          if (refreshError || !refreshed.session) throw new Error('Votre session a expiré. Reconnectez-vous puis réessayez.');
+          result = await invoke();
+          if (result.error) details = await failureDetails(result.error);
+        }
+        if (result.error) throw new Error(details?.error || result.data?.error || result.error.message || 'La gestion des comptes est indisponible.');
       }
-      if (data?.error) throw new Error(data.error);
-      return data;
+      if (result.data?.error) throw new Error(result.data.error);
+      return result.data;
     };
     const refresh=async()=>renderUsers((await run('list')).users||[]);
     try { await refresh(); }
-    catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Vérifiez que la fonction sécurisée manage-teachers est déployée dans Supabase.</div>`; }
+    catch (error) { result.innerHTML = `<div class="error-list">${escapeHtml(error.message)}<br>Si le problème persiste après reconnexion, redéployez la fonction sécurisée manage-teachers dans Supabase.</div>`; }
     $('#teacherAccountForm').onsubmit = async event => {
       event.preventDefault();
       const form = event.currentTarget;
