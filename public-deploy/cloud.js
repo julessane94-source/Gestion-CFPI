@@ -440,7 +440,6 @@
     const slots=normal.map(([start,end])=>({start,end}));
     const slotFor=c=>{
       let slot=slots.find(s=>s.start===c.debut&&s.end===c.fin);
-      if(!slot)slot=slots.slice(0,normal.length).find(s=>s.start<=c.debut&&s.end>=c.fin);
       if(!slot){slot={start:c.debut,end:c.fin};slots.push(slot)}
       return slot;
     };
