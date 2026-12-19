@@ -1,6 +1,56 @@
 // Afficher et corriger chaque ligne reconnue avant l’enregistrement.
 let planningImportSources=[];
 let planningImportFailures=new Map();
+const planningSourceWeeks=new Map();
+const planningAmbiguousSources=new Set();
+const planningMonths=['janvier','fevrier','mars','avril','mai','juin','juillet','aout','septembre','octobre','novembre','decembre'];
+function planningDateCandidates(value){
+  const text=String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const dates=[];
+  const add=(year,month,day)=>{
+    const d=new Date(year,month-1,day,12);
+    if(year>=2000&&year<=2100&&d.getFullYear()===year&&d.getMonth()===month-1&&d.getDate()===day)dates.push(key(d));
+  };
+  const month=planningMonths.join('|');
+  const ranges=new RegExp('\\b(?:semaine\\s+)?du\\s+(\\d{1,2})(?:\\s+('+month+'))?\\s+au\\s+(\\d{1,2})\\s+('+month+')\\s+(20\\d{2})\\b','g');
+  for(const m of text.matchAll(ranges)){
+    const endMonth=planningMonths.indexOf(m[4])+1, startMonth=m[2]?planningMonths.indexOf(m[2])+1:endMonth;
+    const year=Number(m[5]);
+    add(startMonth>endMonth?year-1:year,startMonth,Number(m[1]));add(year,endMonth,Number(m[3]));
+  }
+  if(dates.length)return [...new Set(dates)];
+  for(const m of text.matchAll(/\b(20\d{2})[-/](\d{2})[-/](\d{2})\b/g))add(+m[1],+m[2],+m[3]);
+  for(const m of text.matchAll(/\b(\d{1,2})[/. -](\d{1,2})[/. -](20\d{2})\b/g))add(+m[3],+m[2],+m[1]);
+  const named=new RegExp('\\b(\\d{1,2})\\s+('+month+')\\s+(20\\d{2})\\b','g');
+  for(const m of text.matchAll(named))add(+m[3],planningMonths.indexOf(m[2])+1,+m[1]);
+  return [...new Set(dates)];
+}
+function planningWeekFromText(value){
+  const weeks=[...new Set(planningDateCandidates(value).map(planningMonday))];
+  return weeks.length===1?weeks[0]:null;
+}
+async function planningFileWeek(file,rows){
+  let content=rows.find(row=>row._planningDateText)?._planningDateText||'';
+  const ext=file.name.split('.').pop().toLowerCase();
+  try{
+    if(ext==='docx'&&window.mammoth)content=(await mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()})).value;
+    else if(ext==='pdf'&&window.pdfjsLib){
+      const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+      const pages=[];
+      for(let i=1;i<=pdf.numPages;i++)pages.push((await (await pdf.getPage(i)).getTextContent()).items.map(x=>x.str).join(' '));
+      content=pages.join('\n');
+    }else if(/^(xlsx|xls|ods)$/.test(ext)&&window.XLSX){
+      const book=XLSX.read(await file.arrayBuffer(),{type:'array'});
+      content=book.SheetNames.map(name=>XLSX.utils.sheet_to_csv(book.Sheets[name])).join('\n');
+    }else if(/^(csv|tsv|txt|html|htm)$/.test(ext))content=await file.text();
+  }catch(e){console.warn('Dates du fichier non reconnues',e)}
+  const fromName=planningWeekFromText(file.name),fromContent=planningWeekFromText(content);
+  const contentWeeks=[...new Set(planningDateCandidates(content).map(planningMonday))];
+  if(contentWeeks.length>1||fromName&&fromContent&&fromName!==fromContent){
+    planningAmbiguousSources.add(file.name);return null;
+  }
+  return fromContent||fromName;
+}
 function planningHasContent(value){
   return /[\p{L}\p{N}]/u.test(String(value||'').replace(/[\u200b-\u200d\ufeff]/g,''));
 }
@@ -218,7 +268,30 @@ function parseDayRowsMatrix(rows,merges=[],className=''){
 const originalNormalizePlanningRows=normalizeRows;
 normalizeRows=rows=>{
   const dayRows=parseDayRowsMatrix(rows);
-  return dayRows.length?dayRows:originalNormalizePlanningRows(rows);
+  if(dayRows.length)return dayRows;
+  const norm=value=>String(value||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+  const headerIndex=rows.findIndex(row=>row.some(value=>/^(?:date|date du cours|date de cours|course date)$/.test(norm(value))));
+  if(headerIndex>=0){
+    const header=rows[headerIndex],column=header.findIndex(value=>/^(?:date|date du cours|date de cours|course date)$/.test(norm(value)));
+    const out=[];
+    for(const row of rows.slice(headerIndex+1)){
+      const value=row[column];let date=null;
+      if(!row.some(cell=>String(cell??'').trim()))continue;
+      if(value instanceof Date&&!Number.isNaN(value.getTime()))date=key(value);
+      else if(typeof value==='number'&&window.XLSX){
+        const d=XLSX.SSF.parse_date_code(value);
+        if(d)date=planningDateCandidates(d.y+'-'+String(d.m).padStart(2,'0')+'-'+String(d.d).padStart(2,'0'))[0];
+      }else date=planningDateCandidates(value)[0]||null;
+      if(!date)throw Error('Une ligne du tableau contient une date illisible ou absente. Corrigez-la avant l’import.');
+      const copy=[...row];copy[column]=weekdays[(new Date(date+'T12:00:00').getDay()+6)%7];
+      for(const course of originalNormalizePlanningRows([header,copy])){
+        course.jour=weekdays[(new Date(date+'T12:00:00').getDay()+6)%7];
+        out.push({...course,_sourceCourseDate:date});
+      }
+    }
+    if(out.length)return out;
+  }
+  return originalNormalizePlanningRows(rows);
 };
 const originalReadPlanningFile=readFileOne;
 readFileOne=async file=>{
@@ -233,7 +306,7 @@ readFileOne=async file=>{
     }));
     const label=/^(?:sheet|feuil(?:le)?|tableau)\s*\d*$/i.test(name)?'':name;
     const parsed=parseDayRowsMatrix(rows,merges,label);
-    out.push(...(parsed.length?parsed:originalNormalizePlanningRows(rows)));
+    out.push(...(parsed.length?parsed:normalizeRows(rows)));
   }
   return out.map(course=>({...course,upload_file_name:file.name}));
 };
@@ -242,10 +315,13 @@ readFile=async files=>{
   if(!selected.length)return;
   planningImportSources=selected.map(file=>file.name);
   planningImportFailures=new Map();
+  planningSourceWeeks.clear();
+  planningAmbiguousSources.clear();
   pending=[];
   for(const file of selected){
     try{
       const rows=await readFileOne(file);
+      planningSourceWeeks.set(file.name,await planningFileWeek(file,rows));
       pending.push(...rows.map(cleanPlanningCourseFields).map(applyEpsPlanningDetails));
     }catch(error){planningImportFailures.set(file.name,error.message||'Lecture impossible')}
   }
@@ -253,6 +329,10 @@ readFile=async files=>{
 };
 const renderBasicPreview=renderPreview;
 renderPreview=list=>{
+  for(const course of list){
+    course.course_date=planningDateForDay(course._sourceCourseDate?planningMonday(course._sourceCourseDate):planningSourceWeeks.get(course.upload_file_name||''),course.jour);
+    delete course._planningDateText;
+  }
   renderBasicPreview(list);
   const result=$('#importResult');
   if(!result)return;
@@ -284,17 +364,24 @@ renderPreview=list=>{
       const rows=list.map((course,index)=>({course,index})).filter(({course})=>(course.upload_file_name||'')===source);
       if(!rows.length)return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · Aucun cours reconnu</strong></section>';
       return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · '+rows.length+' cours</strong>'+
+        (rows.every(({course})=>course._sourceCourseDate)?'<p>Dates conservées depuis les lignes du fichier.</p>':
+        '<p><label>Semaine du planning <input type="date" data-source-week="'+sourceIndex+'" value="'+escapeHtml(planningSourceWeeks.get(source)||'')+'" required></label> '+(planningAmbiguousSources.has(source)?'Plusieurs semaines ou dates contradictoires ont été détectées. Séparez les semaines dans des fichiers distincts si nécessaire.':planningSourceWeeks.get(source)?'':'Date non reconnue. Choisissez une date de la semaine du fichier.')+'</p>')+
         '<div class="table-scroll"><table class="preview-table"><thead><tr>'+labels.map(label=>'<th>'+label+'</th>').join('')+'<th></th></tr></thead><tbody>'+
         rows.map(({course,index})=>'<tr>'+fields.map(field=>{
           const value=escapeHtml(course[field]||'');
           const control=field==='jour'?'<select data-row="'+index+'" data-field="jour">'+weekdays.map(day=>'<option '+(day===course.jour?'selected':'')+'>'+day+'</option>').join('')+'</select>':
             '<input aria-label="'+field+'" data-row="'+index+'" data-field="'+field+'" type="'+(['debut','fin'].includes(field)?'time':'text')+'" value="'+value+'">';
           const suggestion=field==='formateur'?suggestedPlanningTeacher(course.formateur):null;
-          return '<td>'+control+(suggestion?'<button class="button button-light" data-associate="'+index+'">Associer à '+escapeHtml(suggestion.full_name)+'</button>':'')+'</td>';
+          return '<td>'+control+(suggestion?'<button class="button button-light" data-associate="'+index+'">Associer à '+escapeHtml(suggestion.full_name)+'</button>':'')+(field==='jour'&&course.course_date?'<small>'+escapeHtml(course.course_date)+'</small>':'')+'</td>';
         }).join('')+'<td><button class="button button-light" data-remove-row="'+index+'">Retirer</button></td></tr>').join('')+
         '</tbody></table></div></section>';
     }).join('');
   result.append(editor);
+  editor.querySelectorAll('[data-source-week]').forEach(input=>input.onchange=()=>{
+    planningSourceWeeks.set(sources[Number(input.dataset.sourceWeek)],input.value?planningMonday(input.value):null);
+    renderPreview(list);
+  });
+  if(list.some(c=>!c.course_date))$('#confirmImport').disabled=true;
   if(planningImportFailures.size){
     const warnings=document.createElement('div');
     warnings.className='error-list';
@@ -383,6 +470,8 @@ async function refreshConflictState(showDetails=false,conflictDay=dayName(select
   }
 }
 const rawPlanningConflicts=conflicts;
+const originalVisiblePlanningCourses=coursesVisibleForCurrentUser;
+coursesVisibleForCurrentUser=()=>planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate);
 function excludedPlanningConflict(pair){
   const exempt=course=>{
     const subject=String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -404,7 +493,8 @@ function conflictReviewStatus(pair){
   if(owner.id!=null&&other.id!=null)return owner.conflict_reviews?.[String(other.id)]||'pending';
   return localConflictReviews()[key]||'pending';
 }
-conflicts=(list=courses)=>rawPlanningConflicts(list).filter(pair=>!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
+conflicts=(list=courses)=>rawPlanningConflicts(list===courses?planningCoursesForWeek(list):list)
+  .filter(pair=>(!pair.a.course_date||!pair.b.course_date||pair.a.course_date===pair.b.course_date)&&!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
 async function setConflictReview(pair,decision){
   const {owner,other,key}=conflictReviewPair(pair);
   if(window.savePlanningConflictDecision){
@@ -418,7 +508,7 @@ async function setConflictReview(pair,decision){
 }
 showConflicts=(requestedDay)=>{
   const day=weekdays.includes(requestedDay)||requestedDay==='all'?requestedDay:dayName(selectedDate);
-  const weekPairs=rawPlanningConflicts(courses).filter(pair=>!excludedPlanningConflict(pair));
+  const weekPairs=rawPlanningConflicts(planningCoursesForWeek(courses)).filter(pair=>!excludedPlanningConflict(pair));
   const pairs=weekPairs.filter(pair=>day==='all'||pair.a.jour===day);
   const active=pairs.filter(pair=>conflictReviewStatus(pair)==='pending');
   const reviewed=pairs.filter(pair=>conflictReviewStatus(pair)!=='pending');

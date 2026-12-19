@@ -147,6 +147,7 @@
     $('#myPresence').hidden = canOversee;
     $('#manageScheduleUploads').hidden = !canOversee;
     if (hoursReviewButton) hoursReviewButton.hidden = !isManager;
+    dateLegacyButton.hidden=!isManager;
     $('#printInbox').hidden = !canOversee;
     if (isDirector) { $('#manageScheduleUploads').lastChild.textContent = 'Historique des imports'; $('#printInbox').lastChild.textContent = 'Dépôts des formateurs'; }
     $('#myPrintSpace').hidden = canOversee;
@@ -179,6 +180,56 @@
   hoursReviewButton.innerHTML='<span>◷</span> Vérifier les créneaux';
   $('.heading-actions').append(hoursReviewButton);
   hoursReviewButton.onclick=openHoursReview;
+  const dateLegacyButton=document.createElement('button');
+  dateLegacyButton.className='button button-light';
+  dateLegacyButton.hidden=true;
+  dateLegacyButton.textContent='Dater les anciens cours';
+  $('.heading-actions').append(dateLegacyButton);
+  dateLegacyButton.onclick=openUndatedCourses;
+
+  async function openUndatedCourses(){
+    if(currentProfile?.role!=='chef_travaux')return;
+    if(!window.courseDatesAvailable){
+      openModal('<div class="modal-head"><h3>Dates des cours</h3><button class="close-modal" id="closeModal">×</button></div><p>La migration course-dates.sql doit être appliquée dans Supabase.</p>');
+      return;
+    }
+    const groups=new Map();
+    for(const course of courses.filter(c=>!c.course_date)){
+      const id=course.upload_id||'manual:'+course.id;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(course);
+    }
+    const {data,error}=await supabaseClient.from('schedule_uploads').select('id,file_name');
+    const names=new Map((data||[]).map(file=>[file.id,file.file_name]));
+    const entries=[...groups.entries()];
+    openModal('<div class="modal-head"><div><h3>Dater les anciens cours</h3><p class="modal-sub">Choisissez la semaine réelle de chaque import. Les cours déjà datés restent inchangés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+      (error?'<p class="error-list">'+escapeHtml(error.message)+'</p>':'')+
+      (entries.length?entries.map(([id,items],i)=>{
+        const label=names.get(id)||(id.startsWith('manual:')?'Cours ajouté : '+items[0].cours:'Import '+id);
+        const suggestion=planningWeekFromText(label)||'';
+        return '<div class="modal-note"><strong>'+escapeHtml(label)+'</strong> · '+items.length+' cours<br><label>Semaine <input type="date" data-legacy-date="'+i+'" value="'+suggestion+'"></label> <button class="button button-primary" data-date-legacy="'+i+'">Enregistrer les dates</button><div data-legacy-status="'+i+'"></div></div>';
+      }).join(''):'<p class="modal-note">Tous les cours enregistrés ont une date.</p>'));
+    document.querySelectorAll('[data-date-legacy]').forEach(button=>button.onclick=async()=>{
+      const i=Number(button.dataset.dateLegacy),input=$('[data-legacy-date="'+i+'"]'),status=$('[data-legacy-status="'+i+'"]');
+      if(!input.value){status.textContent='Choisissez la semaine du planning.';return}
+      const monday=planningMonday(input.value),items=entries[i][1];
+      if(!window.confirm('Attribuer la semaine du '+monday+' à ces '+items.length+' cours ?'))return;
+      button.disabled=true;
+      try{
+        for(const day of weekdays){
+          const ids=items.filter(c=>c.jour===day).map(c=>c.id);
+          for(let n=0;n<ids.length;n+=100){
+            const {error}=await supabaseClient.from('courses').update({course_date:planningDateForDay(monday,day)}).in('id',ids.slice(n,n+100)).is('course_date',null);
+            if(error)throw error;
+          }
+        }
+        await window.refreshPlanningForConflicts();render();toast('Dates enregistrées');await openUndatedCourses();
+      }catch(error){
+        status.textContent='Enregistrement interrompu : '+(error.message||'erreur inconnue')+'. Rouvrez la liste pour vérifier les cours restants.';
+        button.disabled=false;
+      }
+    });
+  }
 
   function openHoursReview(){
     if(currentProfile?.role!=='chef_travaux')return;
@@ -315,7 +366,7 @@
   async function requestUpcomingPresence(){
     if(currentProfile?.role!=='chef_travaux')throw new Error('Action réservée au chef des travaux.');
     const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Dakar'})),date=todayLocalDate(),day=weekdays[(now.getDay()+6)%7],minute=now.getHours()*60+now.getMinutes(),teacherByName=new Map(teachers.filter(t=>t.active).map(t=>[t.full_name.trim().toLocaleLowerCase('fr'),t.id]));
-    const upcoming=courses.filter(course=>course.jour===day&&toMin(course.fin)>minute);
+    const upcoming=courses.filter(course=>course.course_date===date&&course.jour===day&&toMin(course.fin)>minute);
     presenceNeedsAssignment=upcoming.length;
     if(!upcoming.length)return 0;
     const requests=upcoming.map(course=>({course,request:{course_id:course.id,session_date:date,teacher_id:course.teacher_id||teacherByName.get(course.formateur.trim().toLocaleLowerCase('fr'))}})).filter(item=>item.request.teacher_id&&!/^à préciser$/i.test(item.course.formateur.trim())).map(item=>item.request);
@@ -589,7 +640,7 @@
       return !!planningTeacherKey(c.formateur)&&planningTeacherKey(c.formateur)===planningTeacherKey(teacherName)&&compatiblePlanningTeachers(c.formateur,teacherName);
     };
     const normalized=name.trim().toLocaleLowerCase('fr');
-    const rows=courses.filter(c=>kind==='teacher'?matchesTeacher(c):
+    const rows=planningCoursesForWeek(courses,monday).filter(c=>kind==='teacher'?matchesTeacher(c):
       c.filiere?.trim().toLocaleLowerCase('fr')===normalized)
       .map(c=>({...c,jour:canonicalDay(String(c.jour||''))||c.jour,
         debut:normalizeTime(c.debut)||c.debut,fin:normalizeTime(c.fin)||c.fin}));
@@ -728,14 +779,18 @@
   $('#myPrintSpace')?.addEventListener('click', openMyPrintSpace);
   $('#manageUsers')?.addEventListener('click', manageUsers);
 
-  async function loadAllPlanningCourses(includeReviews=true) {
+  async function loadAllPlanningCourses(includeReviews=true,includeDates=true) {
     const data=[];
     window.conflictReviewsAvailable=includeReviews;
+    window.courseDatesAvailable=includeDates;
     for(let offset=0;;offset+=500){
       const page=await supabaseClient.from('courses')
-        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'+(includeReviews?',conflict_reviews':''))
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'+(includeDates?',course_date':'')+(includeReviews?',conflict_reviews':''))
         .order('id').range(offset,offset+499);
-      if(includeReviews&&page.error&&['42703','PGRST204'].includes(page.error.code))return loadAllPlanningCourses(false);
+      if(page.error&&['42703','PGRST204'].includes(page.error.code)){
+        if(includeDates&&String(page.error.message).includes('course_date'))return loadAllPlanningCourses(includeReviews,false);
+        if(includeReviews&&String(page.error.message).includes('conflict_reviews'))return loadAllPlanningCourses(false,includeDates);
+      }
       if(page.error)return {data:null,error:page.error};
       data.push(...(page.data||[]));
       if(!page.data||page.data.length<500)return {data,error:null};
@@ -806,6 +861,8 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
+    if(!window.courseDatesAvailable)throw Error('Appliquez la migration supabase/course-dates.sql avant d’enregistrer un planning daté.');
+    if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
     items=resolvePlanningTeacherNames(items.map(applyEpsPlanningDetails),teachers);
     const knownRooms = [...rooms];
     items = items.map(item => {
@@ -832,10 +889,12 @@
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
       if (error) throw error;
     }
+    const replacedWeeks=new Set(items.map(item=>planningMonday(item.course_date)));
     if (replace) {
-      const { error: deleteError } = await supabaseClient.from('courses').delete().not('id', 'is', null);
-      if (deleteError) throw deleteError;
-      await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('status', 'active');
+      for(const monday of replacedWeeks){
+        const {error}=await supabaseClient.from('courses').delete().gte('course_date',monday).lte('course_date',planningDateForDay(monday,'Dimanche'));
+        if(error)throw error;
+      }
     }
     const groups = new Map();
     for (const item of items) {
@@ -852,16 +911,16 @@
         if (batchError) throw batchError;
         uploadId = batch.id;
       }
-      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, teacher_id: matchingPlanningTeacher(formateur,teachers)?.id || null, filiere, type, upload_id: uploadId }));
+      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, course_date, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, course_date, teacher_id: matchingPlanningTeacher(formateur,teachers)?.id || null, filiere, type, upload_id: uploadId }));
       const { data, error } = await supabaseClient.from('courses').insert(rows)
-        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id');
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id,course_date');
       if (error) {
         if (uploadId) await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', uploadId);
         throw error;
       }
       saved.push(...(data || []));
     }
-    courses = replace ? saved : [...courses, ...saved];
+    courses = replace ? [...courses.filter(c=>!c.course_date||!replacedWeeks.has(planningMonday(c.course_date))),...saved] : [...courses, ...saved];
     if (newRooms.length) rooms = [...rooms, ...newRooms];
     render();
   }
@@ -876,8 +935,10 @@
       button.textContent = 'Enregistrement…';
       try {
         const replace = $('#importMode').value === 'replace';
-        if (replace && !window.confirm('Remplacer tout le planning actuel par le fichier importé ? Cette opération mettra à jour le planning de tous les formateurs et de toutes les salles.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
+        if (replace && !window.confirm('Remplacer les cours des semaines présentes dans les fichiers importés ? Les autres semaines seront conservées.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
         await persistSharedCourses(list, { replace });
+        const firstDate=list.map(c=>c.course_date).filter(Boolean).sort()[0];
+        if(firstDate){selectedDate=new Date(firstDate+'T12:00:00');activeDate=selectedDate;render()}
         closeModal();
         toast(replace ? `Planning remplacé par ${list.length} cours` : `${list.length} cours ajoutés au planning`);
       } catch (error) {
@@ -896,6 +957,7 @@
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       const course = { jour: form.get('jour'), debut: form.get('debut'), fin: form.get('fin'), salle: form.get('salle'), formateur: String(form.get('formateur')).trim(), filiere: String(form.get('filiere')).trim(), cours: String(form.get('cours')).trim(), type: 'Cours' };
+      course.course_date=planningDateForDay(planningMonday(selectedDate),course.jour);
       if (toMin(course.debut) < DAY_MIN || toMin(course.fin) > DAY_MAX || toMin(course.fin) <= toMin(course.debut)) {
         $('#courseError').innerHTML = '<div class="error-list">Vérifiez les horaires : de 08:00 à 18:00, avec une fin postérieure au début.</div>';
         return;

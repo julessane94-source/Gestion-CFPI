@@ -25,6 +25,7 @@ L'application est préparée pour utiliser Supabase comme base de données parta
 
 1. Créez un projet Supabase sur le plan gratuit, puis exécutez [`supabase/schema.sql`](supabase/schema.sql) dans son SQL Editor.
 2. Exécutez aussi les migrations [`supabase/directory-presence.sql`](supabase/directory-presence.sql) et [`supabase/uploads-and-print-drop.sql`](supabase/uploads-and-print-drop.sql) pour activer les répertoires, confirmations et dépôts.
+   Exécutez [`supabase/course-dates.sql`](supabase/course-dates.sql) pour conserver les dates réelles des cours.
    Pour une base déjà installée, exécutez aussi [`supabase/print-copies.sql`](supabase/print-copies.sql) afin d'enregistrer le nombre de copies demandé pour chaque document.
    Exécutez également [`supabase/planning-presence-fixes.sql`](supabase/planning-presence-fixes.sql) pour activer les boutons de révocation des imports et d’envoi des confirmations de présence.
    Pour activer le rôle de la directrice, exécutez [`supabase/direction-role.sql`](supabase/direction-role.sql) **après toutes les autres migrations**, car il ajuste les règles de consultation.
@@ -33,6 +34,12 @@ L'application est préparée pour utiliser Supabase comme base de données parta
 5. Copiez [`config.example.js`](config.example.js) sous le nom `config.js` et renseignez l'URL du projet et sa clé publishable (ou l'ancienne clé `anon`). N'utilisez jamais la clé `secret` / `service_role` dans le navigateur.
 6. Déployez `index.html`, `style.css`, `app.js`, `cloud.js`, `config.js` et `modele-planning.csv` dans le dossier racine du sous-domaine OVH. Conservez les fichiers SQL pour l'administration.
 7. Connectez-vous en chef des travaux, puis importez l'emploi du temps. Les formateurs voient uniquement les cours associés à leur compte ; les comptes `direction` peuvent consulter l’ensemble de l’activité. Les modifications du planning et des ressources restent réservées au rôle `chef_travaux`.
+
+### Dates des plannings
+
+À l’import, la semaine est recherchée dans le nom et le contenu du fichier. Vérifiez la date proposée dans l’aperçu. Si elle manque ou reste ambiguë, choisissez la semaine avant l’enregistrement. Les tableaux comportant une date par ligne conservent ces dates. Les vues et PDF affichent uniquement la semaine sélectionnée.
+
+Les anciens cours sans date restent conservés dans Supabase. Le chef des travaux peut les dater avec le bouton « Dater les anciens cours », import par import. Le remplacement d’un planning concerne les semaines importées.
 
 ### Gestion du répertoire et des présences
 

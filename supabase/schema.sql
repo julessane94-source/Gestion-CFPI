@@ -31,6 +31,8 @@ create table if not exists public.courses (
 create index if not exists courses_day_idx on public.courses (jour);
 create index if not exists courses_teacher_idx on public.courses (formateur);
 create index if not exists courses_room_idx on public.courses (salle);
+alter table public.courses add column if not exists course_date date;
+create index if not exists courses_course_date_idx on public.courses (course_date);
 
 create or replace function public.is_chef_travaux()
 returns boolean
