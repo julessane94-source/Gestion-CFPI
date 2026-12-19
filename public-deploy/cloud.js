@@ -245,7 +245,7 @@
     openModal(`<div class="modal-head"><div><h3>Salles et classes</h3><p class="modal-sub">Le répertoire est conservé indépendamment des emplois du temps. Ajoutez ici une classe qui ne figure pas encore dans un planning.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addRoomForm" class="form-grid"><div class="field"><label>Nouvelle salle ou atelier</label><input name="name" required maxlength="100"></div><div class="field"><label>Type</label><input name="type" value="Salle de cours" required></div><div class="field"><label>Capacité (facultatif)</label><input name="capacity" placeholder="Ex. 24 places"></div><div class="field" style="align-self:end"><button class="button button-primary">Ajouter la salle</button></div></form><form id="addClassForm" class="form-grid" style="margin-top:14px"><div class="field"><label>Ajouter une classe / filière</label><input name="name" required maxlength="120" placeholder="Ex. CAP2 ELEC, BT1 Génie civil"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter la classe</button></div></form><div id="resourceList">Chargement…</div>`);
     $('#closeModal').onclick=closeModal;
     const refresh=async()=>{const {data,error}=await supabaseClient.from('rooms').select('id,name,type,capacity').order('name');if(error){$('#resourceList').innerHTML='<div class="error-list">Impossible de charger les salles.</div>';return}rooms=data||[];$('#resourceList').innerHTML=`<h4>Salles (${rooms.length})</h4><div class="user-admin-list">${rooms.map(room=>`<div class="user-admin-row"><span><strong>${escapeHtml(room.name)}</strong><small>${escapeHtml(room.type)} · ${escapeHtml(room.capacity)}</small></span><button class="button button-light" data-remove-room="${room.id}">Retirer</button></div>`).join('')}</div><h4>Classes / filières (${classes.length})</h4><div class="user-admin-list">${classes.map(item=>`<div class="user-admin-row"><strong>${escapeHtml(item.name)}</strong></div>`).join('')||'<p class="modal-sub">Les classes seront recensées au prochain import de planning.</p>'}</div>`;$('#resourceList').querySelectorAll('[data-remove-room]').forEach(button=>button.onclick=async()=>{const room=rooms.find(item=>String(item.id)===button.dataset.removeRoom);if(!confirm(`Retirer ${room.name} du répertoire ? Les cours historiques restent conservés.`))return;const {error}=await supabaseClient.from('rooms').delete().eq('id',room.id);if(error)return toast('Impossible de retirer la salle');await refresh();render()})};
-    $('#addRoomForm').onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));const {error}=await supabaseClient.from('rooms').insert(values);if(error)return toast(error.code==='23505'?'Cette salle existe déjà.':'Ajout impossible.');event.currentTarget.reset();await refresh();render();toast('Salle ajoutée')};
+    $('#addRoomForm').onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));if(rooms.some(room=>roomKey(room.name)===roomKey(values.name)))return toast('Cette salle existe déjà.');values.name=roomName(values.name);const {error}=await supabaseClient.from('rooms').insert(values);if(error)return toast(error.code==='23505'?'Cette salle existe déjà.':'Ajout impossible.');event.currentTarget.reset();await refresh();render();toast('Salle ajoutée')};
     $('#addClassForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,name=new FormData(form).get('name').trim();const {data,error}=await supabaseClient.from('classes').insert({name,active:true}).select('id,name,active').single();if(error)return toast(error.code==='23505'?'Cette classe existe déjà.':`Ajout de la classe impossible : ${error.message||'erreur Supabase'}`);classes=[...classes,data].sort((a,b)=>a.name.localeCompare(b.name,'fr'));form.reset();await refresh();render();toast(`Classe ${name} ajoutée`)};await refresh();
   }
   function todayLocalDate(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()),part=type=>parts.find(item=>item.type===type)?.value;return `${part('year')}-${part('month')}-${part('day')}`}
@@ -471,7 +471,8 @@
       if (failed) return showLogin(`Connexion établie, mais le planning n’a pas pu être chargé : ${failed.error.message}`, session);
       currentProfile = profile;
       courses = courseResult.data || [];
-      rooms = roomResult.data || [];
+      rooms = uniqueRooms(roomResult.data || []);
+      courses = courses.map(course => ({ ...course, salle: roomName(course.salle) }));
       teachers = teacherResult.data || [];
       classes = classResult.data || [];
       setRoleView();
@@ -497,6 +498,12 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
+    const knownRooms = [...rooms];
+    items = items.map(item => {
+      const salle = roomName(item.salle, knownRooms);
+      if (roomKey(salle) !== roomKey('À préciser') && !knownRooms.some(room => roomKey(room.name) === roomKey(salle))) knownRooms.push({ name: salle });
+      return { ...item, salle };
+    });
     const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(name=>name&&name.toLocaleLowerCase('fr')!=='à préciser'))];
     const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
     // Planning imports may mention retired teachers; only insert unknown names.
@@ -505,7 +512,7 @@
     const teacherIdByName=new Map(teachers.map(item=>[item.full_name.trim().toLocaleLowerCase('fr'),item.id]));
     if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
     const newRooms = [...new Set(items.map(item => item.salle))]
-      .filter(name => name.trim().toLocaleLowerCase('fr')!=='à préciser'&&!rooms.some(room => room.name === name))
+      .filter(name => roomKey(name)!==roomKey('À préciser')&&!rooms.some(room => roomKey(room.name) === roomKey(name)))
       .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));
     if (newRooms.length) {
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
