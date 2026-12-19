@@ -11,7 +11,7 @@
   gate.className = 'cloud-gate';
   gate.innerHTML = `
     <section class="cloud-login-card">
-      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
+      <a class="brand cloud-brand" href="#"><img class="brand-logo" src="public/logo-cfpi.png" alt="CFPI Sédhiou"><span><strong>CFPI</strong><small>GESTION</small></span></a>
       <div class="eyebrow"><span class="live-dot"></span> ESPACE PÉDAGOGIQUE</div>
       <h1>Connexion à votre planning</h1>
       <p class="subtitle">Connectez-vous avec le compte fourni par le chef des travaux.</p>
@@ -38,9 +38,20 @@
     submit.disabled = true;
     submit.textContent = 'Connexion…';
     errorBox.hidden = true;
-    const { error } = await supabaseClient.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') });
-    if (error) {
-      errorBox.textContent = 'Connexion impossible. Vérifiez votre adresse e-mail et votre mot de passe.';
+    try {
+      const { error } = await withTimeout(supabaseClient.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') }), 'Connexion à Supabase');
+      if (!error) return;
+      const message = String(error.message || '').toLowerCase();
+      errorBox.textContent = message.includes('invalid login credentials')
+        ? 'Supabase a refusé ces identifiants. Vérifiez l’adresse et le mot de passe du compte.'
+        : message.includes('email not confirmed')
+          ? 'Cette adresse n’est pas confirmée dans Supabase. Le chef des travaux doit confirmer le compte.'
+          : `Connexion refusée : ${error.message || 'erreur Supabase inconnue.'}`;
+      errorBox.hidden = false;
+      submit.disabled = false;
+      submit.textContent = 'Se connecter';
+    } catch (error) {
+      errorBox.textContent = error.message || 'Connexion à Supabase impossible. Vérifiez votre connexion Internet puis réessayez.';
       errorBox.hidden = false;
       submit.disabled = false;
       submit.textContent = 'Se connecter';
@@ -61,8 +72,18 @@
     shell.style.display = 'none';
     logout.hidden = true;
     gate.style.display = 'grid';
+    const submit = $('#cloudLoginForm button[type="submit"]');
+    if (submit) { submit.disabled = false; submit.textContent = 'Se connecter'; }
     $('#cloudLoginError').textContent = message;
     $('#cloudLoginError').hidden = !message;
+  }
+
+  function withTimeout(promise, label, milliseconds = 15000) {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} : délai dépassé. Vérifiez la connexion à Supabase puis réessayez.`)), milliseconds); }),
+    ]).finally(() => clearTimeout(timer));
   }
 
   function setRoleView() {
@@ -330,36 +351,41 @@
   $('#manageUsers').addEventListener('click', manageUsers);
 
   async function loadSharedPlanning(session) {
-    if (!session) return showLogin();
+    if (!session) { cloudLoading = false; return showLogin(); }
     if (cloudLoading) return;
     cloudLoading = true;
-    const { data: profile, error: profileError } = await supabaseClient.from('profiles').select('id,full_name,role,teacher_id').eq('id', session.user.id).single();
-    if (profileError || !profile) {
+    try {
+      const { data: profile, error: profileError } = await withTimeout(supabaseClient.from('profiles').select('id,full_name,role,teacher_id').eq('id', session.user.id).single(), 'Lecture du profil');
+      if (profileError || !profile) {
+        await supabaseClient.auth.signOut();
+        return showLogin(`Connexion établie, mais le profil du compte est introuvable${profileError?.message ? ` : ${profileError.message}` : '.'}`);
+      }
+      const [courseResult, roomResult, teacherResult, classResult] = await withTimeout(Promise.all([
+        supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'),
+        supabaseClient.from('rooms').select('id,name,type,capacity').order('name'),
+        supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name'),
+        supabaseClient.from('classes').select('id,name,active')
+      ]), 'Chargement du planning');
+      const failed = [courseResult, roomResult, teacherResult, classResult].find(result => result.error);
+      if (failed) return showLogin(`Connexion établie, mais le planning n’a pas pu être chargé : ${failed.error.message}`);
+      currentProfile = profile;
+      courses = courseResult.data || [];
+      rooms = roomResult.data || [];
+      teachers = teacherResult.data || [];
+      classes = classResult.data || [];
+      await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage hebdomadaire différé', error));
+      setRoleView();
+      gate.style.display = 'none';
+      shell.style.display = '';
+      render();
+      if(presenceTimer)clearInterval(presenceTimer);
+      await refreshPresenceAlerts();
+      presenceTimer=setInterval(refreshPresenceAlerts,60000);
+    } catch (error) {
+      showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}`);
+    } finally {
       cloudLoading = false;
-      await supabaseClient.auth.signOut();
-      return showLogin('Ce compte n’est pas encore associé au planning. Contactez le chef des travaux.');
     }
-    const [courseResult, roomResult, teacherResult, classResult] = await Promise.all([
-      supabaseClient.from('courses').select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'),
-      supabaseClient.from('rooms').select('id,name,type,capacity').order('name'),
-      supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name'),
-      supabaseClient.from('classes').select('id,name,active').order('name')
-    ]);
-    cloudLoading = false;
-    if (courseResult.error || roomResult.error || teacherResult.error || classResult.error) return showLogin('Impossible de charger le planning. Appliquez les migrations SQL du répertoire des formateurs et des présences dans Supabase.');
-    currentProfile = profile;
-    courses = courseResult.data || [];
-    rooms = roomResult.data || [];
-    teachers = teacherResult.data || [];
-    classes = classResult.data || [];
-    await cleanupExpiredPrintFiles().catch(error => console.warn('Nettoyage hebdomadaire différé', error));
-    setRoleView();
-    gate.style.display = 'none';
-    shell.style.display = '';
-    render();
-    if(presenceTimer)clearInterval(presenceTimer);
-    await refreshPresenceAlerts();
-    presenceTimer=setInterval(refreshPresenceAlerts,60000);
   }
 
   supabaseClient.auth.onAuthStateChange((_event, session) => {
