@@ -337,3 +337,53 @@ if(conflictDetailsButton){
   conflictDetailsButton.insertAdjacentHTML('afterend','<button class="text-link" data-refresh-conflicts>↻ Actualiser</button>');
   conflictDetailsButton.nextElementSibling.onclick=()=>refreshConflictState();
 }
+
+function showTeacherHours(){
+  const display=(day='all')=>{
+    const groups=new Map();
+    for(const course of coursesVisibleForCurrentUser()){
+      if(!course.formateur||day!=='all'&&course.jour!==day)continue;
+      const start=toMin(course.debut),end=toMin(course.fin);
+      if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)continue;
+      const key=course.teacher_id||planningTeacherKey(course.formateur);
+      if(!groups.has(key))groups.set(key,{name:course.formateur,days:new Map()});
+      const days=groups.get(key).days;
+      if(!days.has(course.jour))days.set(course.jour,[]);
+      days.get(course.jour).push([start,end]);
+    }
+    const minutes=intervals=>{
+      let total=0,lastStart=null,lastEnd=null;
+      for(const [start,end] of intervals.sort((a,b)=>a[0]-b[0])){
+        if(lastEnd===null||start>lastEnd){
+          if(lastEnd!==null)total+=lastEnd-lastStart;
+          lastStart=start;lastEnd=end;
+        }else lastEnd=Math.max(lastEnd,end);
+      }
+      return total+(lastEnd===null?0:lastEnd-lastStart);
+    };
+    const format=n=>Math.floor(n/60)+' h '+String(n%60).padStart(2,'0');
+    const entries=[...groups.values()].map(group=>({
+      name:group.name,
+      days:weekdays.map(jour=>minutes(group.days.get(jour)||[]))
+    })).map(entry=>({...entry,total:entry.days.reduce((sum,n)=>sum+n,0)}))
+      .sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+    openModal('<div class="modal-head"><div><h3>Heures par formateur</h3><p class="modal-sub">Total des créneaux planifiés. Les horaires simultanés d’un même formateur sont comptés une seule fois.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+      '<label class="filter-wrap">Période <select id="teacherHoursDay"><option value="all">Semaine</option>'+
+      weekdays.map(jour=>'<option '+(jour===day?'selected':'')+'>'+jour+'</option>').join('')+'</select></label>'+
+      (entries.length?'<div class="table-scroll"><table class="preview-table"><thead><tr><th>Formateur</th>'+
+      (day==='all'?weekdays.map(jour=>'<th>'+jour.slice(0,3)+'</th>').join(''):'')+'<th>Total</th></tr></thead><tbody>'+
+      entries.map(entry=>'<tr><td>'+escapeHtml(entry.name)+'</td>'+
+        (day==='all'?entry.days.map(n=>'<td>'+(n?format(n):'—')+'</td>').join(''):'')+
+        '<td><strong>'+format(entry.total)+'</strong></td></tr>').join('')+'</tbody></table></div>':
+      '<div class="modal-note">Aucun cours avec formateur pour cette période.</div>')+
+      '<div class="modal-actions"><button class="button button-light" id="closeTeacherHours">Fermer</button></div>');
+    $('#teacherHoursDay').onchange=e=>display(e.target.value);
+    $('#closeTeacherHours').onclick=closeModal;
+  };
+  display();
+}
+const scheduleActions=$('.heading-actions');
+if(scheduleActions){
+  scheduleActions.insertAdjacentHTML('beforeend','<button class="button button-light" id="teacherHours">Heures par formateur</button>');
+  $('#teacherHours').onclick=showTeacherHours;
+}
