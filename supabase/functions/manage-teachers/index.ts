@@ -161,11 +161,24 @@ Deno.serve(async request => {
           const { error: storageError } = await admin.storage.from('print-submissions').remove(paths);
           if (storageError) return respond({ error: 'Impossible de supprimer les fichiers d’impression du formateur.' }, 500);
         }
-        const { error: accountError } = await admin.auth.admin.deleteUser(teacher.user_id);
-        if (accountError) return respond({ error: 'Le compte du formateur n’a pas pu être supprimé.' }, 500);
+      }
+
+      // Older installations may have created these relations without ON DELETE CASCADE/SET NULL.
+      // Clear dependent references first so deleting a teacher cannot leave the auth account half-deleted.
+      const { error: coursesError } = await admin.from('courses').update({ teacher_id: null }).eq('teacher_id', teacherId);
+      if (coursesError) return respond({ error: `Impossible de détacher les cours du formateur : ${coursesError.message}` }, 500);
+      const { error: attendanceError } = await admin.from('presence_confirmations').delete().eq('teacher_id', teacherId);
+      if (attendanceError) return respond({ error: `Impossible de supprimer les confirmations de présence liées au formateur : ${attendanceError.message}` }, 500);
+      if (teacher.user_id) {
+        const { error: profileError } = await admin.from('profiles').update({ teacher_id: null }).eq('id', teacher.user_id);
+        if (profileError) return respond({ error: `Impossible de détacher le profil du formateur : ${profileError.message}` }, 500);
       }
       const { error: deleteError } = await admin.from('teachers').delete().eq('id', teacherId);
-      if (deleteError) return respond({ error: 'Le compte a été supprimé, mais le formateur n’a pas pu être retiré du répertoire. Réessayez.' }, 500);
+      if (deleteError) return respond({ error: `Impossible de retirer le formateur du répertoire : ${deleteError.message}` }, 500);
+      if (teacher.user_id) {
+        const { error: accountError } = await admin.auth.admin.deleteUser(teacher.user_id);
+        if (accountError) return respond({ error: 'Le formateur a été retiré du répertoire, mais son compte n’a pas pu être supprimé.' }, 500);
+      }
       return respond({ ok: true, deleted_teacher: teacherId });
     }
     if (body.action === 'reactivate_teacher') {
