@@ -430,7 +430,9 @@
     const normalized=name.trim().toLocaleLowerCase('fr');
     const rows=courses.filter(c=>kind==='teacher'?
       (teacherId?c.teacher_id===teacherId||(!c.teacher_id&&c.formateur?.trim().toLocaleLowerCase('fr')===normalized):c.formateur?.trim().toLocaleLowerCase('fr')===normalized):
-      c.filiere?.trim().toLocaleLowerCase('fr')===normalized);
+      c.filiere?.trim().toLocaleLowerCase('fr')===normalized)
+      .map(c=>({...c,jour:canonicalDay(String(c.jour||''))||c.jour,
+        debut:normalizeTime(c.debut)||c.debut,fin:normalizeTime(c.fin)||c.fin}));
     if(!rows.length){toast('Aucun cours planifié pour ce choix.');return}
     const Pdf=window.jspdf?.jsPDF;if(!Pdf){toast('Le module PDF ne s’est pas chargé. Rechargez la page.');return}
     const doc=new Pdf({orientation:'landscape',unit:'mm',format:'a4'});
@@ -466,11 +468,11 @@
       doc.setFont('helvetica','normal');doc.setFontSize(10);
       doc.text((kind==='teacher'?'Formateur : ':'Classe : ')+name,titleX,20);
       doc.text('Semaine du '+fmtDate(monday),titleX,26);
-      let x=left;doc.setFillColor(24,126,91);doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(8);
+      let x=left;doc.setFillColor(220,239,229);doc.setTextColor(20,74,53);doc.setFont('helvetica','bold');doc.setFontSize(9);
       doc.rect(x,top,first,9,'F');doc.text('Horaire',x+2,top+6);x+=first;
       days.forEach((day,i)=>{
         const date=new Date(monday);date.setDate(monday.getDate()+i);
-        doc.rect(x,top,width,9,'F');doc.text(day+' '+date.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'}),x+2,top+6);x+=width;
+        doc.rect(x,top,width,9,'F');doc.text(day.toUpperCase()+' '+date.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'}),x+2,top+6);x+=width;
       });
       doc.setFont('helvetica','normal');doc.setTextColor(37,48,43);
     };
