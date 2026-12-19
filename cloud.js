@@ -4,6 +4,7 @@
   if (!remoteMode) return;
   let presenceTimer = null;
   let loadSharedPromise = null;
+  let presenceNeedsAssignment = 0;
   const announcedPresence = new Set();
   let presenceReadError = '';
 
@@ -191,9 +192,11 @@
     if(currentProfile?.role!=='chef_travaux')throw new Error('Action réservée au chef des travaux.');
     const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Dakar'})),date=todayLocalDate(),day=weekdays[(now.getDay()+6)%7],minute=now.getHours()*60+now.getMinutes(),teacherByName=new Map(teachers.filter(t=>t.active).map(t=>[t.full_name.trim().toLocaleLowerCase('fr'),t.id]));
     const upcoming=courses.filter(course=>course.jour===day&&toMin(course.fin)>minute);
+    presenceNeedsAssignment=upcoming.length;
     if(!upcoming.length)return 0;
-    const requests=upcoming.map(course=>({course_id:course.id,session_date:date,teacher_id:course.teacher_id||teacherByName.get(course.formateur.trim().toLocaleLowerCase('fr'))})).filter(request=>request.teacher_id);
-    if(requests.length!==upcoming.length)throw new Error(`${upcoming.length-requests.length} cours du jour ne sont pas reliés à un formateur. Vérifiez le nom du formateur dans « Gestion des utilisateurs » et le planning importé.`);
+    const requests=upcoming.map(course=>({course,request:{course_id:course.id,session_date:date,teacher_id:course.teacher_id||teacherByName.get(course.formateur.trim().toLocaleLowerCase('fr'))}})).filter(item=>item.request.teacher_id&&!/^à préciser$/i.test(item.course.formateur.trim())).map(item=>item.request);
+    presenceNeedsAssignment=upcoming.length-requests.length;
+    if(!requests.length)return 0;
     const result=await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true}).select('id');
     if(result.error)throw new Error(`Envoi impossible : ${result.error.message||'Supabase a refusé les demandes.'}`);
     return requests.length;
@@ -213,7 +216,7 @@
   async function openPresence(manager){
     let created=0,sendError='';if(manager){try{created=await requestUpcomingPresence()}catch(error){sendError=error.message}}
     const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div>${manager?'<button class=\"button button-primary\" id=\"sendPresenceRequests\" type=\"button\">Envoyer / actualiser les demandes de présence</button>':''}<div id=\"presenceSendStatus\"></div><div id=\"presenceList\">Chargement…</div>`);$('#closeModal').onclick=closeModal;
-    if(manager){const status=$('#presenceSendStatus');if(sendError)status.innerHTML='<div class="error-list">'+escapeHtml(sendError)+'</div>';else if(created)status.innerHTML='<p class="pill-ok">'+created+' demande(s) préparée(s) pour les formateurs. Les demandes sont disponibles dans leur espace.</p>';$('#sendPresenceRequests').onclick=async()=>{const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';try{const count=await requestUpcomingPresence();await openPresence(true);toast(count?count+' demande(s) disponibles dans les espaces formateurs.':'Aucun cours à venir à confirmer aujourd’hui.')}catch(err){status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>'}finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}}}
+    if(manager){const status=$('#presenceSendStatus');if(sendError)status.innerHTML='<div class="error-list">'+escapeHtml(sendError)+'</div>';else if(created||presenceNeedsAssignment)status.innerHTML='<p class="pill-ok">'+created+' demande(s) préparée(s) pour les formateurs.'+(presenceNeedsAssignment?'<br>'+presenceNeedsAssignment+' cours conservé(s) dans le planning, mais sans formateur associé. Complétez leur affectation pour demander la présence.':'')+'</p>';$('#sendPresenceRequests').onclick=async()=>{const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';try{const count=await requestUpcomingPresence();await openPresence(true);toast(count?count+' demande(s) disponibles dans les espaces formateurs.':'Aucune demande envoyée; consultez le détail ci-dessus.')}catch(err){status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>'}finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}}}
     const {data,error}=await supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)').eq('session_date',date).order('id');
     if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations : '+escapeHtml(error.message||'erreur Supabase')+'.</div>';return}
     const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
@@ -423,13 +426,13 @@
   });
 
   async function persistSharedCourses(items, { replace = false } = {}) {
-    const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(Boolean))];
+    const teacherNames=[...new Set(items.map(item=>String(item.formateur||'').trim()).filter(name=>name&&name.toLocaleLowerCase('fr')!=='à préciser'))];
     const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
     if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name'});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=data||[]}
     const teacherIdByName=new Map(teachers.map(item=>[item.full_name.trim().toLocaleLowerCase('fr'),item.id]));
     if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
     const newRooms = [...new Set(items.map(item => item.salle))]
-      .filter(name => !rooms.some(room => room.name === name))
+      .filter(name => name.trim().toLocaleLowerCase('fr')!=='à préciser'&&!rooms.some(room => room.name === name))
       .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));
     if (newRooms.length) {
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
