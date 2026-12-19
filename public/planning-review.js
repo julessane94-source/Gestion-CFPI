@@ -18,6 +18,16 @@ function planningTeacherKey(value){
     .toLocaleLowerCase('fr').replace(/^(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)/,'')
     .replace(/[.\s]+/g,' ').trim();
 }
+function planningTeacherTitle(value){
+  const name=splitPlanningTeacherField(value).formateur;
+  if(/^(?:madame|mme|melle|mlle)(?:\.|\s)/i.test(name))return 'female';
+  if(/^(?:monsieur|mr|m)(?:\.|\s)/i.test(name))return 'male';
+  return '';
+}
+function compatiblePlanningTeachers(a,b){
+  const first=planningTeacherTitle(a),second=planningTeacherTitle(b);
+  return !first||!second||first===second;
+}
 function splitPlanningTeacherField(value){
   const text=normalizePlanningCellText(value).trim();
   const room=text.match(/\bSALLE\s*(?:MI|\d+|[A-Z](?![\p{L}\d]))\s*$/iu);
@@ -29,13 +39,21 @@ function splitPlanningTeacherField(value){
 function cleanPlanningCourseFields(course){
   const split=splitPlanningTeacherField(course.formateur);
   const missingRoom=!course.salle||/^à préciser$/i.test(String(course.salle).trim());
-  return {...course,formateur:split.formateur||'À préciser',salle:missingRoom&&split.salle?split.salle:course.salle};
+  const subjectLabel=/^(?:tp|td|cm|eps)(?:\b|[.:])/i.test(split.formateur);
+  return {...course,formateur:subjectLabel?'À préciser':split.formateur||'À préciser',salle:missingRoom&&split.salle?split.salle:course.salle};
 }
 function matchingPlanningTeacher(name,directory){
   const key=planningTeacherKey(name);
   if(!key||key==='a preciser')return null;
-  const matches=directory.filter(teacher=>teacher.active&&planningTeacherKey(teacher.full_name)===key);
-  return matches.length===1?matches[0]:null;
+  const matches=directory.filter(teacher=>teacher.active&&planningTeacherKey(teacher.full_name)===key&&compatiblePlanningTeachers(name,teacher.full_name));
+  return preferredPlanningTeacher(matches);
+}
+function preferredPlanningTeacher(matches){
+  if(matches.length<2)return matches[0]||null;
+  const linked=matches.filter(teacher=>teacher.user_id);
+  if(linked.length>1)return null;
+  if(linked.length===1)return linked[0];
+  return [...matches].sort((a,b)=>String(a.id||a.full_name).localeCompare(String(b.id||b.full_name),'fr'))[0];
 }
 function planningCourseDisplay(course,directory){
   const cleaned=cleanPlanningCourseFields(course);
@@ -62,15 +80,16 @@ function resolvePlanningTeacherNames(items,directory){
   return items.map(item=>{
     const cleaned=cleanPlanningCourseFields(item),name=cleaned.formateur,key=planningTeacherKey(name);
     if(!key||key==='a preciser')return cleaned;
-    const exact=directory.filter(teacher=>planningTeacherKey(teacher.full_name)===key);
+    const exact=directory.filter(teacher=>planningTeacherKey(teacher.full_name)===key&&compatiblePlanningTeachers(name,teacher.full_name));
     const active=exact.filter(teacher=>teacher.active);
-    if(active.length>1)throw Error('Plusieurs formateurs correspondent à '+name+'. Corrigez le nom dans l’aperçu.');
-    if(active.length===1)return {...cleaned,formateur:splitPlanningTeacherField(active[0].full_name).formateur};
+    const preferred=preferredPlanningTeacher(active);
+    if(active.length&&!preferred)throw Error('Plusieurs formateurs correspondent à '+name+'. Corrigez le nom dans l’aperçu.');
+    if(preferred)return {...cleaned,formateur:splitPlanningTeacherField(preferred.full_name).formateur};
     if(exact.length)throw Error('Le formateur '+name+' est retiré du répertoire.');
     const shortName=!key.includes(' ')&&/^\s*(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)/i.test(name);
     if(shortName){
       const candidates=new Map();
-      for(const teacher of directory.filter(teacher=>teacher.active)){
+      for(const teacher of directory.filter(teacher=>teacher.active&&compatiblePlanningTeachers(name,teacher.full_name))){
         const fullKey=planningTeacherKey(teacher.full_name);
         if(fullKey.includes(' ')&&fullKey.split(' ').at(-1)===key)candidates.set(fullKey,teacher.full_name);
       }
@@ -80,8 +99,11 @@ function resolvePlanningTeacherNames(items,directory){
       if(candidates.size>1)throw Error('Nom ambigu pour '+name+'. Choisissez le nom complet dans l’aperçu.');
       if(candidates.size===1)return {...cleaned,formateur:[...candidates.values()][0]};
     }
-    if(!newNames.has(key))newNames.set(key,name);
-    return {...cleaned,formateur:newNames.get(key)};
+    const sameName=[...newNames.values()].filter(candidate=>planningTeacherKey(candidate)===key&&compatiblePlanningTeachers(name,candidate));
+    if(sameName.length>1)throw Error('Nom ambigu pour '+name+'. Précisez le formateur dans l’aperçu.');
+    if(sameName.length===1)return {...cleaned,formateur:sameName[0]};
+    newNames.set(key+'|'+planningTeacherTitle(name),name);
+    return cleaned;
   });
 }
 
@@ -98,7 +120,7 @@ parseWeeklyMatrix=rows=>{
       if(!jour||!planningHasContent(raw)||/^(?:pause|libre|repos)$/i.test(raw))continue;
       const text=normalizePlanningCellText(raw.replace(/\r?\n+/g,' / '));
       const room=text.match(/\b(?:salle\s*(?:mi|\d+|[a-z](?![\p{L}\d]))|atelier\s+[\p{L}\d-]+|labo(?:ratoire)?\s+[\p{L}\d-]+|centres?\s+ress?ources?)/iu);
-      const teacher=text.match(/\b(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)[\p{L}][\p{L}'’.-]*(?:\s+(?!(?:salle|atelier|labo|centre)\b)[\p{L}][\p{L}'’.-]*){0,2}/iu);
+      const teacher=text.match(/\b(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)[\p{L}][\p{L}'’.-]*(?:\s+(?!(?:salle|atelier|labo|centre|tp|td|cm|eps)\b)[\p{L}][\p{L}'’.-]*){0,2}/iu);
       let cours=text;
       if(room)cours=cours.replace(room[0],' ');
       if(teacher)cours=cours.replace(teacher[0],' ');
