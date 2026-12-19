@@ -1,11 +1,15 @@
 // Afficher et corriger chaque ligne reconnue avant l’enregistrement.
 let planningImportSources=[];
 let planningImportFailures=new Map();
+function planningHasContent(value){
+  return /[\p{L}\p{N}]/u.test(String(value||'').replace(/[\u200b-\u200d\ufeff]/g,''));
+}
 function planningCellText(node){
   if(!node)return '';
   if(node.nodeType===3)return node.textContent||'';
   if(node.nodeName==='BR')return '\n';
   const text=[...node.childNodes].map(planningCellText).join('');
+  if(!planningHasContent(text)&&/^(P|DIV|LI|TR|TD|TH)$/.test(node.nodeName))return '';
   return /^(P|DIV|LI|TR|TD|TH)$/.test(node.nodeName)?text+'\n':text;
 }
 function planningTeacherKey(value){
@@ -26,7 +30,7 @@ function suggestedPlanningTeacher(name){
   return matches.length===1?matches[0]:null;
 }
 
-// Conserver aussi les cellules incomplètes pour correction dans l’aperçu.
+// Ignorer les cellules vides et les pauses du planning.
 parseWeeklyMatrix=rows=>{
   const headerIndex=rows.findIndex(row=>/horaire|heure|créneau|creneau/i.test(String(row[0]||''))&&row.filter(value=>canonicalDay(String(value))).length>=2);
   if(headerIndex<0)return [];
@@ -36,7 +40,7 @@ parseWeeklyMatrix=rows=>{
     if(!time)continue;
     for(let i=1;i<row.length;i++){
       const jour=header[i],raw=String(row[i]||'').trim();
-      if(!jour||!raw||/^(?:pause|libre|repos)$/i.test(raw))continue;
+      if(!jour||!planningHasContent(raw)||/^(?:pause|libre|repos)$/i.test(raw))continue;
       const text=normalizePlanningCellText(raw.replace(/\r?\n+/g,' / '));
       const room=text.match(/\b(?:salle\s*(?:mi|\d+|[a-z](?![\p{L}\d]))|atelier\s+[\p{L}\d-]+|labo(?:ratoire)?\s+[\p{L}\d-]+|centres?\s+ress?ources?)/iu);
       const teacher=text.match(/\b(?:madame|monsieur|mme|mlle|melle|mr|m)(?:\.\s*|\s+)[\p{L}][\p{L}'’.-]*(?:\s+(?!(?:salle|atelier|labo|centre)\b)[\p{L}][\p{L}'’.-]*){0,2}/iu);
@@ -61,7 +65,6 @@ readFile=async files=>{
   for(const file of selected){
     try{
       const rows=await readFileOne(file);
-      if(!rows.length)throw Error('Aucun cours reconnu');
       pending.push(...rows);
     }catch(error){planningImportFailures.set(file.name,error.message||'Lecture impossible')}
   }
@@ -72,15 +75,21 @@ renderPreview=list=>{
   renderBasicPreview(list);
   const result=$('#importResult');
   if(!result)return;
+  if(!list.length&&!planningImportFailures.size){
+    result.innerHTML='<p class="modal-sub">Aucun cours reconnu. Les cases vides et les pauses sont ignorées.</p>';
+    $('#confirmImport').disabled=true;
+    return;
+  }
   result.querySelector('.table-scroll')?.remove();
   const sources=[...new Set([...planningImportSources,...list.map(c=>c.upload_file_name||'')])];
   if(!sources.length)sources.push('');
   const fields=['jour','debut','fin','cours','filiere','salle','formateur'];
   const labels=['Jour','Début','Fin','Cours','Classe','Salle','Formateur'];
   const editor=document.createElement('div');
-  editor.innerHTML='<p class="modal-sub">Vérifiez toutes les lignes. Ajoutez les cours manquants ou corrigez les champs avant d’enregistrer.</p>'+
+  editor.innerHTML='<p class="modal-sub">Les cases vides et les pauses sont ignorées. Vérifiez les cours reconnus avant d’enregistrer.</p>'+
     sources.map((source,sourceIndex)=>{
       const rows=list.map((course,index)=>({course,index})).filter(({course})=>(course.upload_file_name||'')===source);
+      if(!rows.length)return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · Aucun cours reconnu</strong></section>';
       return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · '+rows.length+' cours</strong>'+
         '<div class="table-scroll"><table class="preview-table"><thead><tr>'+labels.map(label=>'<th>'+label+'</th>').join('')+'<th></th></tr></thead><tbody>'+
         rows.map(({course,index})=>'<tr>'+fields.map(field=>{
@@ -90,21 +99,16 @@ renderPreview=list=>{
           const suggestion=field==='formateur'?suggestedPlanningTeacher(course.formateur):null;
           return '<td>'+control+(suggestion?'<button class="button button-light" data-associate="'+index+'">Associer à '+escapeHtml(suggestion.full_name)+'</button>':'')+'</td>';
         }).join('')+'<td><button class="button button-light" data-remove-row="'+index+'">Retirer</button></td></tr>').join('')+
-        '</tbody></table></div><button class="button button-light" data-add-source="'+sourceIndex+'">Ajouter un cours manquant</button></section>';
+        '</tbody></table></div></section>';
     }).join('');
   result.append(editor);
   if(planningImportFailures.size){
     const warnings=document.createElement('div');
     warnings.className='error-list';
     warnings.innerHTML='<strong>Fichiers à vérifier</strong>'+[...planningImportFailures].map(([name,message],i)=>
-      '<p>'+escapeHtml(name)+' · '+escapeHtml(message)+' <button class="button button-light" data-resolve-file="'+i+'">Valider la saisie manuelle</button> <button class="button button-light" data-ignore-file="'+i+'">Exclure ce fichier</button></p>').join('');
+      '<p>'+escapeHtml(name)+' · '+escapeHtml(message)+' <button class="button button-light" data-ignore-file="'+i+'">Exclure ce fichier</button></p>').join('');
     result.prepend(warnings);
     const failedNames=[...planningImportFailures.keys()];
-    warnings.querySelectorAll('[data-resolve-file]').forEach(button=>button.onclick=()=>{
-      const name=failedNames[Number(button.dataset.resolveFile)];
-      if(!list.some(row=>row.upload_file_name===name))return toast('Ajoutez les cours de ce fichier avant de valider.');
-      planningImportFailures.delete(name);renderPreview(list);
-    });
     warnings.querySelectorAll('[data-ignore-file]').forEach(button=>button.onclick=()=>{
       const name=failedNames[Number(button.dataset.ignoreFile)];
       if(!window.confirm('Exclure « '+name+' » de cet import ?'))return;
@@ -125,14 +129,6 @@ renderPreview=list=>{
     const row=list[Number(button.dataset.associate)],teacher=suggestedPlanningTeacher(row.formateur);
     if(teacher){row.formateur=teacher.full_name;renderPreview(list)}
   });
-  editor.querySelectorAll('[data-add-source]').forEach(button=>button.onclick=()=>{
-    list.push({jour:'Lundi',debut:'08:00',fin:'10:00',cours:'',filiere:'',salle:'À préciser',formateur:'',type:'Cours',upload_file_name:sources[Number(button.dataset.addSource)]});
-    renderPreview(list);
-  });
-  if(list.some(c=>!String(c.cours||'').trim()||!String(c.formateur||'').trim()||!String(c.salle||'').trim())){
-    $('#confirmImport').disabled=true;
-    editor.insertAdjacentHTML('afterbegin','<div class="error-list">Complétez le cours, le formateur et la salle de chaque ligne.</div>');
-  }
 };
 
 // La grille horaire peut contenir plusieurs cours pendant la même heure.
