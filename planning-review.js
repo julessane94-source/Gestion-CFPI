@@ -240,13 +240,13 @@ gridRender=()=>{
     '</tbody></table></div></details>');
 };
 
-async function refreshConflictState(showDetails=false){
+async function refreshConflictState(showDetails=false,conflictDay=dayName(selectedDate)){
   const buttons=[...document.querySelectorAll('[data-refresh-conflicts]')];
   buttons.forEach(button=>{button.disabled=true;button.textContent='Actualisation…'});
   try{
     if(window.refreshPlanningForConflicts)await window.refreshPlanningForConflicts();
     render();
-    if(showDetails)showConflicts();
+    if(showDetails)showConflicts(conflictDay);
     toast('État des chevauchements actualisé');
   }catch(error){
     toast('Actualisation impossible · '+(error.message||'Réessayez.'));
@@ -288,8 +288,10 @@ async function setConflictReview(pair,decision){
     localStorage.setItem(localConflictReviewKey,JSON.stringify(saved));
   }
 }
-showConflicts=()=>{
-  const pairs=rawPlanningConflicts(courses).filter(pair=>!excludedPlanningConflict(pair));
+showConflicts=(requestedDay)=>{
+  const day=weekdays.includes(requestedDay)||requestedDay==='all'?requestedDay:dayName(selectedDate);
+  const weekPairs=rawPlanningConflicts(courses).filter(pair=>!excludedPlanningConflict(pair));
+  const pairs=weekPairs.filter(pair=>day==='all'||pair.a.jour===day);
   const active=pairs.filter(pair=>conflictReviewStatus(pair)==='pending');
   const reviewed=pairs.filter(pair=>conflictReviewStatus(pair)!=='pending');
   const all=[...active,...reviewed];
@@ -304,19 +306,25 @@ showConflicts=()=>{
       [['pending','À régler'],['ignored','Ignoré'],['normal','Normal']].map(([value,label])=>'<option value="'+value+'" '+(value===state?'selected':'')+'>'+label+'</option>').join('')+
       '</select></label>':'')+'</div>';
   };
-  openModal('<div class="modal-head"><div><h3>Points de vigilance</h3><p class="modal-sub">'+active.length+
+  openModal('<div class="modal-head"><div><h3>Chevauchements par jour</h3><p class="modal-sub">'+active.length+
     ' chevauchement(s) à régler. EPS et Informatique sont exclus du calcul.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+    '<label class="filter-wrap">Jour <select id="conflictDayFilter">'+
+    [...weekdays,'all'].map(value=>{
+      const count=weekPairs.filter(pair=>(value==='all'||pair.a.jour===value)&&conflictReviewStatus(pair)==='pending').length;
+      return '<option value="'+value+'" '+(day===value?'selected':'')+'>'+(value==='all'?'Tous les jours':value)+' · '+count+'</option>';
+    }).join('')+'</select></label>'+
     (active.length?active.map(row).join(''):'<div class="modal-note">Aucun chevauchement à régler.</div>')+
     (reviewed.length?'<details><summary>Décisions enregistrées · '+reviewed.length+'</summary>'+reviewed.map((pair,i)=>row(pair,active.length+i)).join('')+'</details>':'')+
     '<div class="modal-actions"><button class="button button-light" data-refresh-conflicts>↻ Actualiser</button><button class="button button-light" id="closeConflicts">Fermer</button></div>');
   $('#closeConflicts').onclick=closeModal;
   $('#closeModal').onclick=closeModal;
-  $('#modal [data-refresh-conflicts]').onclick=()=>refreshConflictState(true);
+  $('#conflictDayFilter').onchange=e=>showConflicts(e.target.value);
+  $('#modal [data-refresh-conflicts]').onclick=()=>refreshConflictState(true,day);
   document.querySelectorAll('[data-conflict-decision]').forEach(select=>select.onchange=async()=>{
     select.disabled=true;
     try{
       await setConflictReview(all[Number(select.dataset.conflictDecision)],select.value);
-      render();showConflicts();
+      render();showConflicts(day);
     }catch(error){
       select.value=conflictReviewStatus(all[Number(select.dataset.conflictDecision)]);
       select.disabled=false;toast('Décision non enregistrée · '+(error.message||'Réessayez.'));
