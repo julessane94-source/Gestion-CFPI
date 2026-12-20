@@ -513,6 +513,45 @@ async function refreshConflictState(showDetails=false,conflictDay=dayName(select
     buttons.forEach(button=>{button.disabled=false;button.textContent='↻ Actualiser'});
   }
 }
+function planningConflictValueKey(value){
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\s+/g,' ').trim();
+}
+function planningExactCourseKey(course){
+  const date=course.course_date||(!remoteMode?'local:'+canonicalDay(String(course.jour||'')):null);
+  if(!date)return null;
+  return JSON.stringify([date,normalizeTime(course.debut),normalizeTime(course.fin),roomKey(course.salle),
+    planningTeacherKey(course.formateur),planningConflictValueKey(course.cours),
+    planningClassKey(course.filiere),planningConflictValueKey(course.type||'Cours')]);
+}
+function planningSameExactCourse(a,b){
+  const first=planningExactCourseKey(a);
+  return Boolean(first&&first===planningExactCourseKey(b));
+}
+function planningDuplicateGroups(list){
+  const groups=new Map();
+  for(const course of list){
+    const signature=planningExactCourseKey(course);
+    if(!signature)continue;
+    if(!groups.has(signature))groups.set(signature,[]);
+    groups.get(signature).push(course);
+  }
+  return [...groups.values()].filter(group=>group.length>1);
+}
+function planningDeduplicateCourses(list,existing=[]){
+  const seen=new Set(existing.map(planningExactCourseKey).filter(Boolean)),items=[];
+  let skipped=0;
+  for(const course of list){
+    const signature=planningExactCourseKey(course);
+    if(signature&&seen.has(signature)){skipped++;continue;}
+    if(signature)seen.add(signature);
+    items.push(course);
+  }
+  return {items,skipped};
+}
+function planningIsExactDuplicatePair(pair){
+  return planningSameExactCourse(pair.a,pair.b);
+}
 const rawPlanningConflicts=conflicts;
 const originalVisiblePlanningCourses=coursesVisibleForCurrentUser;
 coursesVisibleForCurrentUser=()=>planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate);
@@ -546,7 +585,7 @@ function samePlanningOccurrence(pair){
   return a===b;
 }
 conflicts=(list=courses)=>rawPlanningConflicts(list===courses?planningCoursesForWeek(list):list)
-  .filter(pair=>samePlanningOccurrence(pair)&&!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
+  .filter(pair=>samePlanningOccurrence(pair)&&!planningIsExactDuplicatePair(pair)&&!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
 async function setConflictReview(pair,decision){
   const {owner,other,key}=conflictReviewPair(pair);
   if(window.savePlanningConflictDecision){
@@ -560,7 +599,10 @@ async function setConflictReview(pair,decision){
 }
 showConflicts=(requestedDay)=>{
   const day=weekdays.includes(requestedDay)||requestedDay==='all'?requestedDay:dayName(selectedDate);
-  const weekPairs=rawPlanningConflicts(planningCoursesForWeek(courses)).filter(pair=>samePlanningOccurrence(pair)&&!excludedPlanningConflict(pair));
+  const weekCourses=planningCoursesForWeek(courses);
+  const duplicateGroups=planningDuplicateGroups(weekCourses);
+  const undatedCount=remoteMode?courses.filter(course=>!course.course_date).length:0;
+  const weekPairs=rawPlanningConflicts(weekCourses).filter(pair=>samePlanningOccurrence(pair)&&!planningIsExactDuplicatePair(pair)&&!excludedPlanningConflict(pair));
   const pairs=weekPairs.filter(pair=>day==='all'||pair.a.jour===day);
   const active=pairs.filter(pair=>conflictReviewStatus(pair)==='pending');
   const reviewed=pairs.filter(pair=>conflictReviewStatus(pair)!=='pending');
@@ -569,7 +611,7 @@ showConflicts=(requestedDay)=>{
   const row=(pair,index)=>{
     const state=conflictReviewStatus(pair);
     const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:''].filter(Boolean);
-    return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.jour)+' · '+
+    return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.course_date||pair.a.jour)+' · '+
       escapeHtml(pair.a.debut>pair.b.debut?pair.a.debut:pair.b.debut)+'–'+escapeHtml(pair.a.fin<pair.b.fin?pair.a.fin:pair.b.fin)+'</strong><br>'+
       escapeHtml(pair.a.cours)+' ('+escapeHtml(pair.a.filiere||'—')+') / '+escapeHtml(pair.b.cours)+' ('+escapeHtml(pair.b.filiere||'—')+')<br>'+
       reasons.map(escapeHtml).join(' · ')+(canReview?'<br><label>Décision <select data-conflict-decision="'+index+'">'+
@@ -577,8 +619,9 @@ showConflicts=(requestedDay)=>{
       '</select></label>':'')+'</div>';
   };
   openModal('<div class="modal-head"><div><h3>Chevauchements par jour</h3><p class="modal-sub">'+active.length+
-    ' chevauchement(s) à régler. Les cours de dates différentes ne sont jamais comparés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
-    '<label class="filter-wrap">Jour <select id="conflictDayFilter">'+
+     ' chevauchement(s) à régler. Les cours de dates différentes ne sont jamais comparés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+     '<div class="modal-note"><strong>Contrôle des données</strong><br>'+duplicateGroups.length+' groupe(s) de doublons exacts détectés dans cette semaine (conservés, sans suppression automatique).<br>'+undatedCount+' ancien(s) cours sans date sont exclus des chevauchements.</div>'+
+     (duplicateGroups.length?'<details open><summary>Doublons exacts à examiner · '+duplicateGroups.length+'</summary>'+duplicateGroups.slice(0,20).map(group=>'<div class="modal-note"><strong>'+escapeHtml(group[0].course_date||group[0].jour)+' · '+group.length+' occurrences</strong><br>'+escapeHtml(group[0].cours||'Cours sans intitulé')+' · '+escapeHtml(group[0].formateur||'Sans formateur')+' · '+escapeHtml(group[0].salle||'Sans salle')+'<br><small>Identifiants : '+group.map(course=>escapeHtml(course.id??'local')).join(', ')+'. Les cours et confirmations de présence sont conservés.</small></div>').join('')+'</details>':'')+    '<label class="filter-wrap">Jour <select id="conflictDayFilter">'+
     [...weekdays,'all'].map(value=>{
       const count=weekPairs.filter(pair=>(value==='all'||pair.a.jour===value)&&conflictReviewStatus(pair)==='pending').length;
       return '<option value="'+value+'" '+(day===value?'selected':'')+'>'+(value==='all'?'Tous les jours':value)+' · '+count+'</option>';
