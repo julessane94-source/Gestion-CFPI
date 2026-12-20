@@ -148,6 +148,7 @@
     if (hoursReviewButton) hoursReviewButton.hidden = !isManager;
     dateLegacyButton.hidden=!isManager;
     $('#printInbox').hidden = !canOversee;
+    printDashboardButton.hidden=!isManager;
     if (isDirector) { $('#manageScheduleUploads').lastChild.textContent = 'Historique des imports'; $('#printInbox').lastChild.textContent = 'Dépôts des formateurs'; }
     $('#myPrintSpace').hidden = canOversee;
     logout.hidden = false;
@@ -185,6 +186,13 @@
   dateLegacyButton.textContent='Dater les anciens cours';
   $('.heading-actions').append(dateLegacyButton);
   dateLegacyButton.onclick=openUndatedCourses;
+  const printDashboardButton=document.createElement('button');
+  printDashboardButton.id='printDashboardButton';
+  printDashboardButton.className='button button-primary';
+  printDashboardButton.hidden=true;
+  printDashboardButton.textContent='▣ Imprimer les documents';
+  $('.heading-actions').append(printDashboardButton);
+  printDashboardButton.onclick=openPrintInbox;
 
   async function openUndatedCourses(){
     if(currentProfile?.role!=='chef_travaux')return;
@@ -437,14 +445,30 @@
       const { data } = await supabaseClient.from('profiles').select('id,full_name').in('id', userIds);
       names = new Map((data || []).map(profile => [profile.id, profile.full_name]));
     }
-    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager && (/pdf|image\/|wordprocessingml|spreadsheetml|ms-excel/i.test(file.mime_type||'') || /\.(pdf|docx|xlsx|xls|png|jpe?g)$/i.test(file.file_name)) ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button>` : ''}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button>` : ''}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
     if (currentProfile?.role === 'direction') container.querySelectorAll('[data-print-delete]').forEach(button => button.remove());
     container.querySelectorAll('[data-print-now]').forEach(button => button.onclick = async () => {
       const file=list.find(item=>item.id===button.dataset.printNow),printWindow=window.open('about:blank','_blank');
       if(!printWindow)return toast('Autorisez les fenêtres surgissantes pour imprimer.');
       const {data,error}=await supabaseClient.storage.from('print-submissions').createSignedUrl(file.storage_path,90);
       if(error){printWindow.close();return toast('Document inaccessible pour impression.')}
-      try{const response=await fetch(data.signedUrl);if(!response.ok)throw Error('download');const blob=await response.blob(),objectUrl=URL.createObjectURL(blob),lower=file.file_name.toLowerCase();let content;if(lower.endsWith('.docx')&&window.mammoth){content=(await mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()})).value}else if(/\.(xlsx|xls)$/.test(lower)&&window.XLSX){const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});content=book.SheetNames.map(sheet=>'<h2>'+escapeHtml(sheet)+'</h2>'+XLSX.utils.sheet_to_html(book.Sheets[sheet])).join('<hr>')}else{content='<iframe title=\"Document à imprimer\" src=\"'+objectUrl+'\" style=\"width:100vw;height:90vh;border:0\"></iframe>'}printWindow.document.write('<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><title>Impression CFPI</title><style>body{font:14px Arial;margin:20px}table{border-collapse:collapse}td,th{border:1px solid #888;padding:5px}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener(\"load\",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');printWindow.document.close();printWindow.onafterprint=()=>URL.revokeObjectURL(objectUrl)}catch{printWindow.close();toast('Impression impossible. Téléchargez le document puis imprimez-le.')}
+      try{
+        const response=await fetch(data.signedUrl);if(!response.ok)throw Error('download');
+        const blob=await response.blob(),objectUrl=URL.createObjectURL(blob),lower=file.file_name.toLowerCase();
+        let content;
+        if(lower.endsWith('.docx')&&window.mammoth)content=(await mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()})).value;
+        else if(/\.(xlsx|xls)$/.test(lower)&&window.XLSX){
+          const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});
+          content=book.SheetNames.map(sheet=>'<h2>'+escapeHtml(sheet)+'</h2>'+XLSX.utils.sheet_to_html(book.Sheets[sheet])).join('<hr>');
+        }else if(/\.(pdf|png|jpe?g)$/.test(lower)){
+          content='<iframe title="Document à imprimer" src="'+objectUrl+'" style="width:100vw;height:90vh;border:0"></iframe>';
+        }else{
+          printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><body><p>Ce format nécessite une application de lecture. Téléchargez le fichier, puis ouvrez-le pour l’imprimer.</p><a href="'+objectUrl+'" download="'+escapeHtml(file.file_name)+'">Télécharger le document</a></body></html>');
+          printWindow.document.close();return;
+        }
+        printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><style>body{font:14px Arial;margin:20px}table{border-collapse:collapse}td,th{border:1px solid #888;padding:5px}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');
+        printWindow.document.close();printWindow.onafterprint=()=>URL.revokeObjectURL(objectUrl);
+      }catch{printWindow.close();toast('Impression impossible. Téléchargez le document puis imprimez-le.')}
     });
     container.querySelectorAll('[data-print-download]').forEach(button => button.onclick = async () => {
       const file = list.find(item => item.id === button.dataset.printDownload);
