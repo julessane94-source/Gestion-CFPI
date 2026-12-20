@@ -769,7 +769,7 @@
       doc.setTextColor(29,41,39);doc.setFont('helvetica','bold');doc.setFontSize(14);
       doc.text('Emploi du temps du formateur',x,13);
       doc.setFont('helvetica','normal');doc.setFontSize(10);
-      doc.text(name,x,20);doc.text('Semaine du '+fmtDate(monday),x,26);
+      doc.text(name,x,20);doc.text('Semaine du '+fmtDate(monday)+' · '+weeklyTeachingHours+' h planifiées',x,26);
     };
     const unique=new Map();
     for(const c of rows){
@@ -778,6 +778,7 @@
       const signature=JSON.stringify([item.jour,item.debut,item.fin,item.cours,item.filiere,item.salle]);
       if(!unique.has(signature))unique.set(signature,item);
     }
+    const weeklyTeachingHours=[...unique.values()].reduce((total,c)=>total+planningTeachingMinutes(c.debut,c.fin),0)/60;
     const grouped=new Map(),unverified=[];
     for(const c of unique.values()){
       if(!weekdays.includes(c.jour)||!/^\d{2}:\d{2}$/.test(c.debut||'')||!/^\d{2}:\d{2}$/.test(c.fin||'')||toMin(c.fin)<=toMin(c.debut)){
@@ -1082,6 +1083,12 @@
 
   async function persistSharedCourses(items, { replace = false } = {}) {
     if(!window.courseDatesAvailable)throw Error('Appliquez la migration supabase/course-dates.sql avant d’enregistrer un planning daté.');
+    items=items.map(item=>{
+      const start=normalizeTime(item.debut),end=normalizeTime(item.fin);
+      if(start==='10:00'&&end==='12:00')return {...item,debut:'10:30',fin:'12:30'};
+      if(start==='14:30'&&end==='16:00')return {...item,debut:'14:30',fin:'16:30'};
+      return item;
+    });
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
     if(items.some(item=>!String(item.formateur||'').trim()))throw Error('Import bloqué : chaque cours doit être associé à un formateur. Complétez toutes les cases Formateur dans l’aperçu.');
     items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
