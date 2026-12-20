@@ -251,13 +251,14 @@ function parseDayRowsMatrix(rows,merges=[],className=''){
     const merged=merges.find(m=>m.s.r===headerIndex&&m.s.c===col);
     times.push({from:col,to:merged?merged.e.c+1:col+1,start:range.start,end:range.end});
   });
+  const teachingTimes=planningNormalizeHeaderSlots(times);
   const out=[];
   for(let r=headerIndex+1;r<rows.length;r++){
     const row=rows[r],day=canonicalDay(String(row[0]||''));if(!day)continue;
     for(let col=1;col<row.length;col++){
       const parsed=parsePlanningGridCell(row[col]);if(!parsed)continue;
       const merged=merges.find(m=>m.s.r===r&&m.s.c===col),end=merged?merged.e.c+1:col+1;
-      for(const slot of planningCourseSlotGroups(planningCoveredSlots(times,col,end))){
+      for(const slot of planningCourseSlotGroups(planningCoveredSlots(teachingTimes,col,end))){
         out.push({...parsed,jour:day,debut:slot.start,fin:slot.end,filiere:className,
           type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});
       }
@@ -320,7 +321,7 @@ readFile=async files=>{
   pending=[];
   for(const file of selected){
     try{
-      const rows=await readFileOne(file);
+      const rows=planningNormalizeImportedSlots(await readFileOne(file));
       planningSourceWeeks.set(file.name,await planningFileWeek(file,rows));
       pending.push(...rows.map(cleanPlanningCourseFields).map(applyEpsPlanningDetails));
     }catch(error){planningImportFailures.set(file.name,error.message||'Lecture impossible')}
@@ -351,7 +352,18 @@ renderPreview=list=>{
     const start=normalizeTime(c.debut),end=normalizeTime(c.fin);
     return !start||!end||![120,240].includes(planningTeachingMinutes(start,end));
   }).length;
-  editor.innerHTML='<p class="modal-sub">Les cases vides et les pauses sont ignorées. Vérifiez les cours reconnus avant d’enregistrer.</p>'+
+  const classSlots=new Map();
+  for(const course of list){
+    if(!course.filiere?.trim())continue;
+    const slot=JSON.stringify([course.upload_file_name,course.course_date,course.jour,course.filiere.trim().toLowerCase(),course.debut,course.fin]);
+    if(!classSlots.has(slot))classSlots.set(slot,[]);
+    classSlots.get(slot).push(course);
+  }
+  const differing=[...classSlots.values()].filter(rows=>new Set(rows.map(c=>String(c.cours).trim().toLowerCase())).size>1);
+  editor.innerHTML='<p class="modal-sub">Les sous-créneaux CFPI sont regroupés en 08h–10h, 10h30–12h30, 12h30–14h30 et 14h30–16h30. Les cases vides sont ignorées. Vérifiez les cours avant l’enregistrement.</p>'+
+    (differing.length?'<div class="error-list"><strong>Plusieurs intitulés dans une même classe et plage</strong><br>'+
+      differing.slice(0,6).map(rows=>escapeHtml(rows[0].jour+' · '+rows[0].filiere+' · '+rows[0].debut+'–'+rows[0].fin+' : '+rows.map(c=>c.cours).join(' / '))).join('<br>')+
+      '<br>Vérifiez ces lignes dans le tableau. Tous les intitulés sont conservés.</div>':'')+
     (unusual?'<div class="error-list">'+unusual+' cours ont une durée différente de 2h ou 4h. Vérifiez leurs heures dans le tableau.</div>':'')+
     '<div class="modal-note"><strong>Cours reconnus par créneau</strong><br>'+
     [['08:00','10:00'],['10:30','12:30'],['12:30','14:30'],['14:30','16:30']].map(([start,end])=>

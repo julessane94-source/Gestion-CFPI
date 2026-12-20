@@ -10,6 +10,32 @@ vm.runInContext(
   context
 );
 const run=expression=>vm.runInContext(expression,context);
+test('les sous-créneaux du CFPI sont regroupés sur les quatre plages demandées',()=>{
+  const result=run("planningNormalizeHeaderSlots(["+
+    "{start:'08:00',end:'09:00'},{start:'09:00',end:'10:00'},"+
+    "{start:'10:30',end:'11:00'},{start:'11:00',end:'12:00'},"+
+    "{start:'12:00',end:'13:00'},{start:'13:00',end:'14:30'},"+
+    "{start:'14:15',end:'15:00'},{start:'15:00',end:'16:00'}"+
+  "]).map(s=>s.start+'/'+s.end)");
+  assert.equal(JSON.stringify(result),JSON.stringify([
+    '08:00/10:00','08:00/10:00','10:30/12:30','10:30/12:30',
+    '12:30/14:30','12:30/14:30','14:30/16:30','14:30/16:30'
+  ]));
+});
+test('les répétitions sont réunies et les cours différents conservés',()=>{
+  const result=run("planningNormalizeImportedSlots(["+
+    "{jour:'Lundi',filiere:'CAP 2',cours:'Maths',debut:'08:00',fin:'09:00'},"+
+    "{jour:'Lundi',filiere:'CAP 2',cours:'Maths',debut:'09:00',fin:'10:00'},"+
+    "{jour:'Lundi',filiere:'CAP 2',cours:'Français',debut:'09:00',fin:'10:00'}"+
+  "])");
+  assert.equal(result.length,2);
+  assert.equal(result[0].debut,'08:00');
+  assert.equal(result[0].fin,'10:00');
+  assert.equal(result[1].cours,'Français');
+});
+test('un horaire isolé différent du modèle reste inchangé',()=>{
+  assert.equal(run("planningNormalizeImportedSlots([{debut:'09:00',fin:'10:00'}])[0].debut"),'09:00');
+});
 test('les horaires du document ELEC restent lisibles après midi',()=>{
   assert.equal(run("planningTimeRanges('15h16h')[0].end"),'16:00');
   assert.equal(run("planningTimeRanges('14h15mn-15h')[0].start"),'14:15');

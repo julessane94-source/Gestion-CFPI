@@ -82,10 +82,45 @@ function planningCoveredSlots(times,from,to){
   const best=overlap.sort((a,b)=>b.amount-a.amount||a.slot.from-b.slot.from)[0];
   return [best.slot];
 }
+// Sous-créneaux des grilles CFPI et plages horaires de restitution.
+function planningCanonicalSlot(start,end){
+  const aliases={
+    '08:00/09:00':['08:00','10:00'],'09:00/10:00':['08:00','10:00'],
+    '10:30/11:00':['10:30','12:30'],'11:00/12:00':['10:30','12:30'],
+    '12:00/13:00':['12:30','14:30'],'13:00/14:00':['12:30','14:30'],'13:00/14:30':['12:30','14:30'],
+    '14:15/15:00':['14:30','16:30'],'15:00/16:00':['14:30','16:30'],
+    '14:30/15:30':['14:30','16:30'],'15:30/16:30':['14:30','16:30'],
+    '10:30/12:00':['10:30','12:30'],'12:00/14:00':['12:30','14:30'],
+    '12:00/14:30':['12:30','14:30'],'14:15/16:00':['14:30','16:30']
+  };
+  return aliases[start+'/'+end]||null;
+}
+function planningNormalizeHeaderSlots(slots){
+  const fragments=new Set(slots.filter(s=>planningCanonicalSlot(s.start,s.end)).map(s=>s.start+'/'+s.end));
+  if(fragments.size<2)return slots;
+  return slots.map(slot=>{
+    const canonical=planningCanonicalSlot(slot.start,slot.end);
+    return canonical?{...slot,start:canonical[0],end:canonical[1]}:slot;
+  });
+}
+function planningNormalizeImportedSlots(rows){
+  const fragments=new Set(rows.filter(c=>planningCanonicalSlot(c.debut,c.fin)).map(c=>c.debut+'/'+c.fin));
+  const seen=new Map(),out=[];
+  const norm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+  for(const row of rows){
+    const slot=fragments.size>=2?planningCanonicalSlot(row.debut,row.fin):null;
+    const course=slot?{...row,debut:slot[0],fin:slot[1]}:row;
+    const signature=JSON.stringify([course.upload_file_name,course._sourceCourseDate,course.course_date,course.jour,course.debut,course.fin,
+      norm(course.filiere),norm(course.cours),norm(course.formateur),norm(course.salle)]);
+    if(!seen.has(signature)){seen.set(signature,course);out.push(course)}
+  }
+  return out;
+}
 function planningCourseSlotGroups(slots){
   const groups=[];
   for(const slot of slots){
     const previous=groups.at(-1);
+    if(previous&&previous.start===slot.start&&previous.end===slot.end)continue;
     const gap=previous?toMin(slot.start)-toMin(previous.end):Infinity;
     if(previous&&gap>=0&&gap<=30)previous.end=slot.end;
     else groups.push({start:slot.start,end:slot.end});
@@ -214,10 +249,10 @@ function parseDocxTimetables(html){const doc=new DOMParser().parseFromString(htm
     const grid=planningHtmlTableGrid([...table.rows]);
     const headerIndex=grid.findIndex(row=>row.filter(entry=>timeRange(cellText(entry.cell))).length>=2);
     if(headerIndex<0)continue;
-    const times=grid[headerIndex].flatMap(({cell,from,to})=>{
+    const times=planningNormalizeHeaderSlots(grid[headerIndex].flatMap(({cell,from,to})=>{
       const range=timeRange(cellText(cell));
       return range?[{from,to,start:range.start,end:range.end}]:[];
-    });
+    }));
     for(const row of grid.slice(headerIndex+1)){
       const dayCell=row.find(entry=>entry.from===0);
       const day=dayCell&&canonicalDay(cellText(dayCell.cell));
