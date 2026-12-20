@@ -363,9 +363,17 @@ renderPreview=list=>{
     sources.map((source,sourceIndex)=>{
       const rows=list.map((course,index)=>({course,index})).filter(({course})=>(course.upload_file_name||'')===source);
       if(!rows.length)return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · Aucun cours reconnu</strong></section>';
+      const missingColumns=new Map();
+      for(const {course,index} of rows){
+        if(course._planningUnresolvedColumn&&(!course.debut||!course.fin)&&!missingColumns.has(course._planningUnresolvedColumn))
+          missingColumns.set(course._planningUnresolvedColumn,index);
+      }
       return '<section style="margin:12px 0"><strong>'+escapeHtml(source||'Planning')+' · '+rows.length+' cours</strong>'+
         (rows.every(({course})=>course._sourceCourseDate)?'<p>Dates conservées depuis les lignes du fichier.</p>':
         '<p><label>Semaine du planning <input type="date" data-source-week="'+sourceIndex+'" value="'+escapeHtml(planningSourceWeeks.get(source)||'')+'" required></label> '+(planningAmbiguousSources.has(source)?'Plusieurs semaines ou dates contradictoires ont été détectées. Séparez les semaines dans des fichiers distincts si nécessaire.':planningSourceWeeks.get(source)?'':'Date non reconnue. Choisissez une date de la semaine du fichier.')+'</p>')+
+        [...missingColumns.values()].map((index,i)=>'<div class="modal-note">Colonne de cours '+(i+1)+' à droite d’un en-tête horaire illisible. Indiquez ses heures pour tous les cours de cette colonne. '+
+          '<label>Début <input type="time" data-column-start="'+index+'"></label> <label>Fin <input type="time" data-column-end="'+index+'"></label> '+
+          '<button class="button button-light" data-fill-column="'+index+'">Appliquer aux cours</button><span data-column-error="'+index+'"></span></div>').join('')+
         '<div class="table-scroll"><table class="preview-table"><thead><tr>'+labels.map(label=>'<th>'+label+'</th>').join('')+'<th></th></tr></thead><tbody>'+
         rows.map(({course,index})=>'<tr>'+fields.map(field=>{
           const value=escapeHtml(course[field]||'');
@@ -379,6 +387,19 @@ renderPreview=list=>{
   result.append(editor);
   editor.querySelectorAll('[data-source-week]').forEach(input=>input.onchange=()=>{
     planningSourceWeeks.set(sources[Number(input.dataset.sourceWeek)],input.value?planningMonday(input.value):null);
+    renderPreview(list);
+  });
+  editor.querySelectorAll('[data-fill-column]').forEach(button=>button.onclick=()=>{
+    const index=Number(button.dataset.fillColumn),row=list[index];
+    const start=editor.querySelector('[data-column-start="'+index+'"]').value;
+    const end=editor.querySelector('[data-column-end="'+index+'"]').value;
+    if(!start||!end||toMin(end)<=toMin(start)){
+      editor.querySelector('[data-column-error="'+index+'"]').textContent=' Vérifiez le début et la fin.';
+      return;
+    }
+    for(const course of list)if(course.upload_file_name===row.upload_file_name&&course._planningUnresolvedColumn===row._planningUnresolvedColumn){
+      course.debut=start;course.fin=end;
+    }
     renderPreview(list);
   });
   if(list.some(c=>!c.course_date))$('#confirmImport').disabled=true;

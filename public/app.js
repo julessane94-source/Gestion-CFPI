@@ -97,6 +97,59 @@ function planningCourseSlotGroups(slots){
   }
   return groups;
 }
+function planningHtmlTableGrid(rows){
+  const grid=Array.from({length:rows.length},()=>[]);
+  rows.forEach((row,r)=>{
+    let col=0;
+    for(const cell of [...row.cells]){
+      const width=Math.max(1,Math.min(100,Number(cell.colSpan)||1));
+      const height=Number(cell.rowSpan)===0?rows.length-r:Math.max(1,Math.min(rows.length-r,Number(cell.rowSpan)||1));
+      while(Array.from({length:width},(_,i)=>grid[r][col+i]).some(Boolean))col++;
+      const entry={cell,from:col,to:col+width,origin:r};
+      for(let y=r;y<r+height;y++)for(let x=col;x<col+width;x++)grid[y][x]=entry;
+      col+=width;
+    }
+  });
+  return grid.map(row=>[...new Set(row.filter(Boolean))]);
+}
+function planningImageColumns(periods,bounds,words,firstDayY,lastDayY,dayGap,width){
+  if(bounds.length<3||!Number.isFinite(firstDayY))return periods;
+  const cells=bounds.slice(0,-1).map((left,i)=>({left,right:bounds[i+1],width:bounds[i+1]-left}));
+  const center=cell=>(cell.left+cell.right)/2;
+  const headerWords=cell=>words.filter(w=>w.x+w.w/2>cell.left&&w.x+w.w/2<cell.right&&
+    w.y+w.h/2>=firstDayY-dayGap*1.5&&w.y+w.h/2<firstDayY-dayGap*.28);
+  const bodyWords=cell=>words.some(w=>w.x+w.w/2>cell.left&&w.x+w.w/2<cell.right&&
+    w.y+w.h/2>=firstDayY-dayGap*.4&&w.y+w.h/2<=lastDayY+dayGap*.5);
+  const readHeader=cell=>{
+    const lines=[];
+    for(const word of headerWords(cell).sort((a,b)=>a.y-b.y||a.x-b.x)){
+      const line=lines.at(-1),tolerance=Math.max(3,word.h*.5);
+      if(line&&Math.abs(line.y-word.y)<=tolerance)line.words.push(word);
+      else lines.push({y:word.y,words:[word]});
+    }
+    return planningTimeRanges(lines.map(line=>line.words.sort((a,b)=>a.x-b.x).map(w=>w.text).join(' ')).join(' '))[0];
+  };
+  const known=periods.map(period=>({...period,cell:cells.find(cell=>period.x>cell.left&&period.x<cell.right)}));
+  for(const cell of cells){
+    if(known.some(p=>p.cell===cell))continue;
+    const range=readHeader(cell);
+    if(range)known.push({x:center(cell),start:range.start,end:range.end,cell});
+  }
+  const widths=known.filter(p=>p.cell).map(p=>p.cell.width).sort((a,b)=>a-b);
+  if(!widths.length)return periods;
+  const typical=widths[Math.floor(widths.length/2)],firstLeft=Math.min(...known.filter(p=>p.cell).map(p=>p.cell.left));
+  const out=[];
+  for(const cell of cells){
+    const existing=known.find(p=>p.cell===cell);
+    if(existing){out.push({...existing,x:center(cell),left:cell.left,right:cell.right});continue}
+    if(cell.left<firstLeft||cell.width<Math.max(width*.045,typical*.55)||cell.width>typical*1.8)continue;
+    const range=readHeader(cell);
+    if(range)out.push({x:center(cell),start:range.start,end:range.end,left:cell.left,right:cell.right});
+    else if(bodyWords(cell))out.push({x:center(cell),start:'',end:'',left:cell.left,right:cell.right,unresolved:true});
+  }
+  // Une colonne étroite de séparation ne termine jamais la lecture du tableau.
+  return out.length?out:periods;
+}
 function planningTeachingIntervals(start,end){
   const a=toMin(start),b=toMin(end);
   // La pause de 10h à 10h30 est exclue des longues plages du matin.
@@ -144,22 +197,11 @@ async function ocrImageRows(file){
     const gridTop=Math.max(0,Math.min(ranges[0]?.y??dayAnchors[0]?.y,dayAnchors[0]?.y)-dayGap*.65),gridBottom=Math.min(canvas.height,dayAnchors.at(-1)?.y+dayGap*.62);
     const verticalLines=[];if(dayAnchors.length&&gridBottom>gridTop){for(let x=0;x<canvas.width;x+=2){let hit=0,total=0;for(let y=gridTop;y<gridBottom;y+=3){total++;if(sample(x,y)||sample(Math.min(canvas.width-1,x+1),y))hit++}if(total&&hit/total>.48)verticalLines.push(x)} }
     const verticalBounds=clusters(verticalLines,6);
-    // Retrouver une colonne de 12h30 effacée par l’OCR lorsque ses voisines
-    // et les lignes du tableau confirment la disposition habituelle.
-    const findPeriod=(start,end)=>periods.find(p=>p.start===start&&p.end===end);
-    const morning=findPeriod('08:00','10:00'),late=findPeriod('10:30','12:30');
-    const last=findPeriod('14:30','16:30')||findPeriod('14:30','16:00');
-    if(morning&&late&&last&&!periods.some(p=>p.start==='12:30'&&p.end==='14:30')){
-      const spacing=late.x-morning.x,gap=last.x-late.x,x=(late.x+last.x)/2;
-      const left=verticalBounds.filter(v=>v<x).at(-1),right=verticalBounds.find(v=>v>x);
-      if(spacing>0&&Math.abs(gap-2*spacing)<spacing*.7&&left!=null&&right!=null&&right-left>canvas.width*.06){
-        periods.push({x,start:'12:30',end:'14:30',y:late.y});periods.sort((a,b)=>a.x-b.x);
-      }
-    }
+    if(dayAnchors.length)periods.splice(0,periods.length,...planningImageColumns(periods,verticalBounds,allWords,dayAnchors[0].y,dayAnchors.at(-1).y,dayGap,canvas.width));
     const horizontalLines=[];if(verticalBounds.length>1){const left=verticalBounds[0],right=verticalBounds.at(-1);for(let y=Math.ceil(gridTop);y<gridBottom;y+=2){let hit=0,total=0;for(let x=left;x<right;x+=3){total++;if(sample(x,y)||sample(x,y+1))hit++}if(total&&hit/total>.48)horizontalLines.push(y)}}
     const horizontalBounds=clusters(horizontalLines,6);
     const enclosing=(values,x)=>({left:values.filter(v=>v<x).at(-1),right:values.find(v=>v>x)});
-    const courses=[];if(periods.length&&dayAnchors.length){for(let d=0;d<dayAnchors.length;d++){const day=dayAnchors[d],prev=horizontalBounds.filter(y=>y<day.y).at(-1),next=horizontalBounds.find(y=>y>day.y),top=prev!=null?prev+1:d?((dayAnchors[d-1].y+day.y)/2):day.y-dayGap/2,bottom=next!=null?next:d<dayAnchors.length-1?(day.y+dayAnchors[d+1].y)/2:day.y+dayGap/2,periodCells=periods.map((period,index)=>{const bounds=enclosing(verticalBounds,period.x),fallbackLeft=index?(periods[index-1].x+period.x)/2:period.x-(periods[index+1]?.x-period.x||120)/2,fallbackRight=index<periods.length-1?(period.x+periods[index+1].x)/2:period.x+(period.x-periods[index-1]?.x||120)/2;return{left:bounds.left??fallbackLeft,right:bounds.right??fallbackRight}}),merged=new Set;for(let first=0;first+1<periods.length;first++){const gap=toMin(periods[first+1].start)-toMin(periods[first].end);if(gap>=0&&gap<=30&&!hasVerticalBorder(periodCells[first].right,top,bottom)){merged.add(first);first++}}for(let p=0;p<periods.length;){const end=merged.has(p)?p+1:p,left=periodCells[p].left,right=periodCells[end].right,words=allWords.filter(word=>{const x=word.x+word.w/2,y=word.y+word.h/2;return y>=top&&y<bottom&&x>=left&&x<right}),parsed=parseCell(words);if(parsed)for(let slot=p;slot<=end;slot++)courses.push({jour:day.day,debut:periods[slot].start,fin:periods[slot].end,salle:parsed.salle,cours:parsed.cours,formateur:parsed.formateur,filiere:className,type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});p=end+1}}}
+    const courses=[];if(periods.length&&dayAnchors.length){for(let d=0;d<dayAnchors.length;d++){const day=dayAnchors[d],prev=horizontalBounds.filter(y=>y<day.y).at(-1),next=horizontalBounds.find(y=>y>day.y),top=prev!=null?prev+1:d?((dayAnchors[d-1].y+day.y)/2):day.y-dayGap/2,bottom=next!=null?next:d<dayAnchors.length-1?(day.y+dayAnchors[d+1].y)/2:day.y+dayGap/2,periodCells=periods.map((period,index)=>{const bounds=enclosing(verticalBounds,period.x),fallbackLeft=index?(periods[index-1].x+period.x)/2:period.x-(periods[index+1]?.x-period.x||120)/2,fallbackRight=index<periods.length-1?(period.x+periods[index+1].x)/2:period.x+(period.x-periods[index-1]?.x||120)/2;return{left:bounds.left??fallbackLeft,right:bounds.right??fallbackRight}}),merged=new Set;for(let first=0;first+1<periods.length;first++){const gap=toMin(periods[first+1].start)-toMin(periods[first].end);if(gap>=0&&gap<=30&&Math.abs(periodCells[first].right-periodCells[first+1].left)<=4&&!hasVerticalBorder(periodCells[first].right,top,bottom)){merged.add(first);first++}}for(let p=0;p<periods.length;){const end=merged.has(p)?p+1:p,left=periodCells[p].left,right=periodCells[end].right,words=allWords.filter(word=>{const x=word.x+word.w/2,y=word.y+word.h/2;return y>=top&&y<bottom&&x>=left&&x<right}),parsed=parseCell(words);if(parsed)for(let slot=p;slot<=end;slot++)courses.push({jour:day.day,debut:periods[slot].start,fin:periods[slot].end,salle:parsed.salle,cours:parsed.cours,formateur:parsed.formateur,filiere:className,_planningUnresolvedColumn:periods[slot].unresolved?String(periods[slot].x):'',type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});p=end+1}}}
     const rows=[];for(const line of lines){const heights=line.words.map(word=>word.h).sort((a,b)=>a-b),gap=Math.max(14,(heights[Math.floor(heights.length/2)]||10)*1.65),cells=[];for(const word of line.words){const cell=cells.at(-1);if(cell&&word.x-cell.right<=gap){cell.text+=' '+word.text;cell.right=word.x+word.w}else cells.push({text:word.text,right:word.x+word.w})}if(cells.length)rows.push(cells.map(cell=>cell.text.trim()))}
     image.close();return{rows,courses,text:data.text||'',gridDetected:periods.length>0&&dayAnchors.length>0};
   }finally{await worker.terminate()}
@@ -168,7 +210,36 @@ function parseDocxTimetables(html){const doc=new DOMParser().parseFromString(htm
   const parseCell=cell=>{let text=(planningCellText(cell)).replace(/\u00a0/g,' ').replace(/\r/g,' ').replace(/\n+/g,' / ').replace(/\s+/g,' ').replace(/(?:\s*\/\s*){2,}/g,' / ').trim();if(!planningHasContent(text)||/^(?:PAUSE|LIBRE|REPOS)$/i.test(text))return null;text=text.replace(/\bM\s*\/\s*ME\b/gi,'Mme').replace(/\bM\s*\/\s*M\.?\b/gi,'M.');text=normalizePlanningCellText(text);let teacherMatch=text.match(/\b(MADAME|MONSIEUR|MME|MELLE|MLLE|MR|M)(?:\.\s*|\s+|\/\s*)([\p{L}][\p{L}\p{M}’.-]*(?:\s+(?!(?:SALLE|ATELIER|LABORATOIRE|LABO|CENTRE|CENTRES|TP|TD|CM|EPS)\b)[\p{L}][\p{L}\p{M}’.-]*){0,2})/iu);if(teacherMatch&&isPlanningSubjectLabel(teacherMatch[0]))teacherMatch=null;const teacherTitle=teacherMatch?.[1]||'';let teacher=teacherMatch?.[2]||'';if(teacherMatch){const normalizedTitle=/^(?:MADAME|MME)$/i.test(teacherTitle)?'Mme':/^(?:MELLE|MLLE)$/i.test(teacherTitle)?'Mlle':'M';teacher=normalizedTitle+' '+teacher.trim()}const roomMatch=text.match(/\b(?:SALLE\s*(?:\/\s*)?(?:MI|\d{1,2}|[A-Z][\p{L}-]*)?|ATELIER\s*(?:\/\s*)?(?:[\p{L}]+(?:\s+[\p{L}]+)?|ELECTRICITE|PLOMBERIE|FROID)|CENTRE\s+RESS?OURCE(?:S)?|LABORATOIRE(?:\s+[\p{L}\d-]+)?|LABO(?:\s+[\p{L}\d-]+)?)/iu);let room=roomMatch?.[0]?.replace(/\s*\/\s*/g,' ').replace(/\s+/g,' ').trim()||'';
     const code=text.match(/\bM\s*O?\s*\d{1,3}\s*:?/i)?.[0]?.replace(/\s+/g,'').replace(/:$/,'')||'';let subject=text;if(roomMatch)subject=subject.replace(roomMatch[0],' ');if(teacherMatch)subject=subject.replace(teacherMatch[0],' ');else if(teacher)subject=subject.replace(new RegExp(teacher.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i'),' ');if(code)subject=subject.replace(code,' ');subject=subject.replace(/[|/:;,.·•]+/g,' ').replace(/\s+/g,' ').trim();if(!subject)subject=text.replace(/\s*\/\s*/g,' ').trim();if(/^P\.?\s*C\.?$/i.test(subject))subject='PHYSIQUE CHIMIE';return{cours:[code,subject].filter(Boolean).join(' — '),formateur:teacher||'',salle:room||'À préciser'};
   };
-  for(const table of tables){let node=table.previousElementSibling;for(let i=0;node&&i<12;i++,node=node.previousElementSibling){const meta=cellText(node).match(/(?:m[eé]tier|classe|fili[eè]re|groupe)\s*[:\-]\s*(.*?)(?=\s+NIVEAU\s*:|$)/i);if(meta?.[1]){currentClass=meta[1].trim();break}}const rows=[...table.rows];if(rows.length<2)continue;const headerIndex=rows.findIndex(row=>[...row.cells].filter(c=>timeRange(cellText(c))).length>=2);if(headerIndex<0)continue;const header=rows[headerIndex],times=[];let col=0;for(const c of [...header.cells]){const width=span(c),range=timeRange(cellText(c));if(range)times.push({from:col,to:col+width,start:range.start,end:range.end});col+=width}if(!times.length)continue;for(const row of rows.slice(headerIndex+1)){const cells=[...row.cells];if(!cells.length)continue;const day=canonicalDay(cellText(cells[0]));if(!day)continue;let position=span(cells[0]);for(const cell of cells.slice(1)){const width=span(cell),from=position,to=position+width;position=to;const covered=times.filter(t=>t.from<to&&t.to>from);if(!covered.length)continue;const parsed=parseCell(cell);if(!parsed)continue;for(const slot of planningCoveredSlots(covered,from,to)){out.push({jour:day,debut:slot.start,fin:slot.end,salle:parsed.salle,cours:parsed.cours,formateur:parsed.formateur,filiere:currentClass,type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'})}}}}
+  for(const table of tables){
+    let node=table.previousElementSibling;
+    for(let i=0;node&&i<12;i++,node=node.previousElementSibling){
+      const meta=cellText(node).match(/(?:m[eé]tier|classe|fili[eè]re|groupe)\s*[:\-]\s*(.*?)(?=\s+NIVEAU\s*:|$)/i);
+      if(meta?.[1]){currentClass=meta[1].trim();break}
+    }
+    const grid=planningHtmlTableGrid([...table.rows]);
+    const headerIndex=grid.findIndex(row=>row.filter(entry=>timeRange(cellText(entry.cell))).length>=2);
+    if(headerIndex<0)continue;
+    const times=grid[headerIndex].flatMap(({cell,from,to})=>{
+      const range=timeRange(cellText(cell));
+      return range?[{from,to,start:range.start,end:range.end}]:[];
+    });
+    for(const row of grid.slice(headerIndex+1)){
+      const dayCell=row.find(entry=>entry.from===0);
+      const day=dayCell&&canonicalDay(cellText(dayCell.cell));
+      if(!day)continue;
+      for(const {cell,from,to} of row){
+        if(from===0)continue;
+        const covered=times.filter(slot=>slot.from<to&&slot.to>from);
+        if(!covered.length)continue;
+        const parsed=parseCell(cell);
+        if(!parsed)continue;
+        for(const slot of planningCoveredSlots(covered,from,to)){
+          out.push({jour:day,debut:slot.start,fin:slot.end,salle:parsed.salle,cours:parsed.cours,
+            formateur:parsed.formateur,filiere:currentClass,type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});
+        }
+      }
+    }
+  }
   const unique=new Map;for(const c of out)unique.set([c.filiere,c.jour,c.debut,c.fin,c.salle,c.formateur,c.cours].join('|'),c);return[...unique.values()]
 }
 async function readFileOne(file){if(!file)return;$('#importResult').innerHTML=`<p class="modal-sub">Analyse du fichier <strong>${escapeHtml(file.name)}</strong>…</p>`;try{const ext=file.name.split('.').pop().toLowerCase();let rows,imageCourses=[],imageOcrText='',imageGridDetected=false;if(['xlsx','xls','ods'].includes(ext)){if(!window.XLSX)throw Error('Le lecteur de tableur est indisponible. Vérifiez votre connexion.');const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});const all=[];for(const name of book.SheetNames){const sheet=XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,defval:''}).filter(r=>r.some(x=>String(x).trim()));const parsed=normalizeRows(sheet);all.push(...parsed);if(!rows||sheet.length>rows.length)rows=sheet}if(all.length)return all.map(course=>({...course,upload_file_name:file.name}));}else if(ext==='docx'){if(!window.mammoth)throw Error('Le lecteur Word est indisponible. Vérifiez votre connexion.');const result=await mammoth.convertToHtml({arrayBuffer:await file.arrayBuffer()});const docxCourses=parseDocxTimetables(result.value);if(docxCourses.length)return docxCourses.map(course=>({...course,upload_file_name:file.name}));const doc=new DOMParser().parseFromString(result.value,'text/html'),tables=[...doc.querySelectorAll('table')];rows=tables.flatMap(t=>[...t.rows].map(tr=>[...tr.cells].map(td=>planningCellText(td).trim())));if(!rows.length)rows=result.value.replace(/<\/(p|div)>/gi,'\n').replace(/<[^>]+>/g,' ').split(/\n/).filter(s=>s.trim()).map(s=>s.split(/\s*[;|,\t]\s*/))}else if(ext==='pdf'){if(!window.pdfjsLib)throw Error('Le lecteur PDF est indisponible. Vérifiez votre connexion.');const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;rows=[];for(let p=1;p<=pdf.numPages;p++){const page=await pdf.getPage(p),content=await page.getTextContent(),lines=new Map;for(const item of content.items){if(!item.str.trim())continue;const y=Math.round(item.transform[5]/3)*3;const line=lines.get(y)||[];line.push({x:item.transform[4],s:item.str});lines.set(y,line)}for(const line of [...lines.values()].reverse()){line.sort((a,b)=>a.x-b.x);const cells=[];for(const item of line){const last=cells.at(-1);if(last&&item.x-last.end<24){last.text+=` ${item.s}`;last.end=item.x+item.s.length*4}else cells.push({text:item.s,end:item.x+item.s.length*4})}rows.push(cells.map(c=>c.text.trim()))}}}else if(['png','jpg','jpeg','webp','bmp'].includes(ext)){const ocr=await ocrImageRows(file);rows=ocr.rows;imageCourses=ocr.courses;imageOcrText=ocr.text;imageGridDetected=ocr.gridDetected}else if(['csv','tsv','txt'].includes(ext)){const text=await file.text();rows=ext==='tsv'?text.split(/\r?\n/).filter(s=>s.trim()).map(s=>s.split('\t')):parseCSV(text)}else if(['html','htm'].includes(ext)){const doc=new DOMParser().parseFromString(await file.text(),'text/html');rows=[...doc.querySelectorAll('table')].flatMap(t=>[...t.rows].map(tr=>[...tr.cells].map(td=>planningCellText(td).trim())))}else if(ext==='doc'||ext==='docm')throw Error('Ce format Word ancien ou macro n’est pas lisible directement dans le navigateur. Enregistrez-le en .docx, puis réessayez.');else throw Error('Format non reconnu. Formats pris en charge : images JPG, PNG, WEBP, DOCX, XLSX, XLS, ODS, CSV, TSV, TXT, HTML et PDF.');const parsed=imageGridDetected||imageCourses.length?imageCourses:normalizeRows(rows||[]);if(['png','jpg','jpeg','webp','bmp'].includes(ext)&&!parsed.length&&!imageGridDetected)throw Error(`Image lue, mais certaines lignes sont difficiles à structurer. Vérifiez que les jours, horaires, cours, formateurs et salles sont visibles. Texte OCR : ${imageOcrText.slice(0,900)||'aucun texte reconnu'}`);return parsed.map(course=>({...course,upload_file_name:file.name,_planningDateText:imageOcrText}))}catch(e){throw new Error(e.message||'Lecture impossible. Vérifiez que le fichier contient un tableau ou un planning lisible.')}}
