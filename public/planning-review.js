@@ -557,10 +557,30 @@ function planningDeduplicateCourses(list,existing=[]){
 function planningIsExactDuplicatePair(pair){
   return planningSameExactCourse(pair.a,pair.b);
 }
+function planningIsCurrentOrFutureCourse(course){
+  const date=String(course.course_date||'').slice(0,10);
+  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return true;
+  const now=new Date();
+  const today=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+  return date>=today;
+}
+function planningIsMutualizedClassPair(a,b,sameTeacher){
+  if(!sameTeacher)return false;
+  const startA=normalizeTime(a.debut),endA=normalizeTime(a.fin);
+  const startB=normalizeTime(b.debut),endB=normalizeTime(b.fin);
+  if(!startA||!endA||startA!==startB||endA!==endB)return false;
+  if(planningConflictValueKey(a.cours)!==planningConflictValueKey(b.cours))return false;
+  const classA=planningConflictValueKey(a.filiere),classB=planningConflictValueKey(b.filiere);
+  if(!classA||!classB||classA===classB)return false;
+  const roomA=roomKey(a.salle),roomB=roomKey(b.salle);
+  const unknown=value=>!value||planningConflictValueKey(value)==='a preciser';
+  return roomA===roomB||unknown(a.salle)||unknown(b.salle);
+}
 const rawPlanningConflicts=list=>{
   const found=[];
-  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
-    const a=list[i],b=list[j];
+  const eligible=list.filter(planningIsCurrentOrFutureCourse);
+  for(let i=0;i<eligible.length;i++)for(let j=i+1;j<eligible.length;j++){
+    const a=eligible[i],b=eligible[j];
     const dateA=a.course_date||(!remoteMode?'local:'+canonicalDay(String(a.jour||'')):null);
     const dateB=b.course_date||(!remoteMode?'local:'+canonicalDay(String(b.jour||'')):null);
     if(!dateA||dateA!==dateB)continue;
@@ -571,6 +591,7 @@ const rawPlanningConflicts=list=>{
     const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
     const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
     const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&compatiblePlanningTeachers(a.formateur,b.formateur)&&!unknown(a.formateur));
+    if(planningIsMutualizedClassPair(a,b,sameTeacher))continue;
     if(sameRoom||sameTeacher)found.push({a,b,sameRoom,sameTeacher});
   }
   return found;
@@ -621,7 +642,7 @@ async function setConflictReview(pair,decision){
 }
 showConflicts=(requestedDay)=>{
   const day=weekdays.includes(requestedDay)||requestedDay==='all'?requestedDay:dayName(selectedDate);
-  const weekCourses=planningCoursesForWeek(courses);
+  const weekCourses=planningCoursesForWeek(courses).filter(planningIsCurrentOrFutureCourse);
   const duplicateGroups=planningDuplicateGroups(weekCourses);
   const undatedCount=remoteMode?courses.filter(course=>!course.course_date).length:0;
   const weekPairs=rawPlanningConflicts(weekCourses).filter(pair=>samePlanningOccurrence(pair)&&!planningIsExactDuplicatePair(pair)&&!excludedPlanningConflict(pair));
