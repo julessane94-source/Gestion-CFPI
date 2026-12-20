@@ -125,6 +125,17 @@ BEGIN
       SELECT DISTINCT pg_catalog.date_trunc('week', x.course_date::timestamp)::date
       FROM pg_catalog.jsonb_to_recordset(p_courses) AS x(course_date date)
     LOOP
+      IF EXISTS (
+        SELECT 1
+        FROM public.courses AS existing
+        JOIN public.presence_confirmations AS attendance
+          ON attendance.course_id = existing.id
+        WHERE existing.course_date BETWEEN v_week AND (v_week + 6)
+      ) THEN
+        RAISE foreign_key_violation
+          USING MESSAGE = 'Remplacement refusé : cette semaine contient des confirmations de présence. Préservez ou archivez cet historique avant de remplacer le planning.';
+      END IF;
+
       DELETE FROM public.courses AS c
       WHERE c.course_date BETWEEN v_week AND (v_week + 6);
     END LOOP;
