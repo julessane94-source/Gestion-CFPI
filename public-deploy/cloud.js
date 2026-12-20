@@ -7,7 +7,15 @@
   let presenceNeedsAssignment = 0;
   const announcedPresence = new Set();
   let presenceReadError = '';
-
+    $('#addClassForm').onsubmit=async event=>{
+      event.preventDefault();
+      const form=event.currentTarget,name=canonicalPlanningClassName(new FormData(form).get('name'));
+      if(classes.some(item=>planningClassKey(item.name)===planningClassKey(name)))return toast('Cette classe existe déjà.');
+      const {data,error}=await supabaseClient.from('classes').insert({name,active:true}).select('id,name,active').single();
+      if(error)return toast(error.code==='23505'?'Cette classe existe déjà.':'Ajout de la classe impossible : '+(error.message||'erreur Supabase'));
+      classes=uniquePlanningClasses([...classes,data]).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+      form.reset();await refresh();render();toast('Classe '+name+' ajoutée');
+    };
   const shell = document.querySelector('.app-shell');
   shell.style.display = 'none';
   const gate = document.createElement('main');
@@ -639,9 +647,8 @@
       if(teacherId!=null&&match)return String(match.id)===String(teacherId);
       return !!planningTeacherKey(c.formateur)&&planningTeacherKey(c.formateur)===planningTeacherKey(teacherName)&&compatiblePlanningTeachers(c.formateur,teacherName);
     };
-    const normalized=name.trim().toLocaleLowerCase('fr');
     const rows=planningCoursesForWeek(courses,monday).filter(c=>kind==='teacher'?matchesTeacher(c):
-      c.filiere?.trim().toLocaleLowerCase('fr')===normalized)
+      planningClassKey(c.filiere)===planningClassKey(name))
       .map(c=>({...c,jour:canonicalDay(String(c.jour||''))||c.jour,
         debut:normalizeTime(c.debut)||c.debut,fin:normalizeTime(c.fin)||c.fin}));
     if(!rows.length){toast('Aucun cours planifié pour ce choix.');return}
@@ -837,7 +844,7 @@
       courses = courses.map(course => ({ ...course, salle: roomName(course.salle) }));
       teachers = (teacherResult.data || []).filter(teacher=>!isPlanningSubjectLabel(teacher.full_name));
       courses = courses.map(course=>planningCourseDisplay(course,teachers));
-      classes = classResult.data || [];
+      classes = uniquePlanningClasses(classResult.data || []);
       setRoleView();
       gate.style.display = 'none';
       shell.style.display = '';
@@ -863,7 +870,7 @@
   async function persistSharedCourses(items, { replace = false } = {}) {
     if(!window.courseDatesAvailable)throw Error('Appliquez la migration supabase/course-dates.sql avant d’enregistrer un planning daté.');
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
-    items=resolvePlanningTeacherNames(items.map(applyEpsPlanningDetails),teachers);
+    items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
     const knownRooms = [...rooms];
     items = items.map(item => {
       const salle = roomName(item.salle, knownRooms);
@@ -877,11 +884,12 @@
       if(!shouldRegisterPlanningTeacher(name,knownTeachers))continue;
       knownTeachers.push({full_name:name,active:true});teacherNames.push(name);
     }
-    const classNames=[...new Set(items.map(item=>String(item.filiere||'').trim()).filter(Boolean))];
+    const classNames=uniquePlanningClasses(items.filter(item=>item.filiere).map(item=>({name:item.filiere,active:true})))
+      .map(item=>item.name).filter(name=>!classes.some(item=>planningClassKey(item.name)===planningClassKey(name)));
     // Planning imports may mention retired teachers; only insert unknown names.
     // Never set active=true on a conflict, or an archived teacher reappears.
     if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=(data||[]).filter(teacher=>!isPlanningSubjectLabel(teacher.full_name))}
-    if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=data||[]}
+    if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=uniquePlanningClasses(data||[])}
     const newRooms = [...new Set(items.map(item => item.salle))]
       .filter(name => roomKey(name)!==roomKey('À préciser')&&!rooms.some(room => roomKey(room.name) === roomKey(name)))
       .map(name => ({ name, type: items.find(item => item.salle === name)?.type === 'Pratique' ? 'Atelier pratique' : 'Salle de cours', capacity: 'À préciser' }));

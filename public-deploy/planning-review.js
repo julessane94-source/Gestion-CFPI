@@ -96,7 +96,7 @@ function cleanPlanningCourseFields(course){
   const split=splitPlanningTeacherField(course.formateur);
   const missingRoom=!course.salle||/^à préciser$/i.test(String(course.salle).trim());
   const subjectLabel=isPlanningSubjectLabel(split.formateur)||/^(?:à préciser|non renseigné|inconnu|[-—])$/i.test(split.formateur);
-  return {...course,formateur:subjectLabel?'':split.formateur,salle:missingRoom&&split.salle?split.salle:course.salle};
+  return {...course,filiere:canonicalPlanningClassName(course.filiere),formateur:subjectLabel?'':split.formateur,salle:missingRoom&&split.salle?split.salle:course.salle};
 }
 function planningNameDistance(a,b){
   let previous=Array.from({length:b.length+1},(_,i)=>i);

@@ -1,4 +1,25 @@
 const DAY_MIN=480,DAY_MAX=1080,STORAGE_KEY='cfpi-planning-v1';
+function canonicalPlanningClassName(value){
+  let name=String(value||'').replace(/\s+/g,' ').trim().replace(/\b(BEP|BT|CAP|BTS)\s+([1-9])\b/gi,'$1$2');
+  const level=name.match(/\s*(?:[|,;–—-]\s*)?\bNIVEAU\s*[:–—-]?\s*(\d+)\s*(?:ième|ieme|ème|eme|er|re|é|e)?\s*(?:ANN[ÉE]ES?)?\s*$/iu);
+  const code=name.match(/^(?:BEP|BT|CAP|BTS)([1-9])\b/i);
+  if(level&&code&&Number(level[1])===Number(code[1]))name=name.slice(0,level.index).trim();
+  return name;
+}
+function planningClassKey(value){
+  return canonicalPlanningClassName(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLocaleUpperCase('fr').replace(/\s+/g,' ').trim();
+}
+function uniquePlanningClasses(list){
+  const found=new Map();
+  for(const item of list){
+    const name=canonicalPlanningClassName(item.name),key=planningClassKey(name);
+    if(!key)continue;
+    const previous=found.get(key);
+    if(!previous||item.active&&!previous.active)found.set(key,{...item,name});
+  }
+  return [...found.values()];
+}
 function planningMonday(date){
   const d=new Date(typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)?date+'T12:00:00':date);d.setDate(d.getDate()-((d.getDay()+6)%7));return key(d);
 }
