@@ -75,12 +75,12 @@ const weekdays=['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche
 try{courses=JSON.parse(localStorage.getItem(STORAGE_KEY))||demo}catch{courses=demo}
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const eq=(a,b)=>key(a)===key(b);const fmtDate=d=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long'}).format(d);const fmtMonth=d=>new Intl.DateTimeFormat('fr-FR',{month:'long'}).format(d);const dayName=d=>weekdays[(d.getDay()+6)%7];const toMin=s=>{const [h,m]=s.split(':').map(Number);return h*60+m};const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const cloudConfig=window.CFPI_CONFIG||{},hasCloudConfig=Boolean(cloudConfig.supabaseUrl&&cloudConfig.supabasePublishableKey),remoteMode=hasCloudConfig||location.hostname==='admin.cfpisedhiou.sn',supabaseClient=hasCloudConfig&&window.supabase?window.supabase.createClient(cloudConfig.supabaseUrl,cloudConfig.supabasePublishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;let currentProfile=null,cloudLoading=false;const save=()=>{if(!remoteMode)localStorage.setItem(STORAGE_KEY,JSON.stringify(courses))};
 function planningConflictTextKey(value){
-  return String(value??'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLocaleLowerCase('fr')
-    .replace(/[’']/g,"'").replace(/[^\\p{L}\\p{N}]+/gu,' ').replace(/\\s+/g,' ').trim();
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr')
+    .replace(/[’']/g,"'").replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\s+/g,' ').trim();
 }
 function planningConflictDateKey(course){
   const date=String(course.course_date||'').trim();
-  if(/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return date;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(date))return date;
   if(remoteMode)return null;
   const day=canonicalDay(String(course.jour||''));
   return day?'local:'+day:null;
