@@ -1,6 +1,9 @@
--- Empêcher un remplacement hebdomadaire d'effacer des confirmations de présence.
--- La fonction est transactionnelle : si une semaine importée possède un historique,
--- toute l'opération est annulée sans supprimer ni insérer de cours.
+-- Statut actif des cours et archivage des anciennes semaines.
+ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+UPDATE public.courses SET active = false WHERE course_date IS NULL AND active IS DISTINCT FROM false;
+CREATE INDEX IF NOT EXISTS courses_active_course_date_idx ON public.courses(course_date) WHERE active IS TRUE;
+
+-- Archiver les anciens plannings sans supprimer les cours ni les présences.
 CREATE OR REPLACE FUNCTION public.persist_planning_courses(
   p_courses jsonb,
   p_replace boolean DEFAULT false
@@ -13,7 +16,6 @@ AS $function$
 DECLARE
   v_user_id uuid := auth.uid();
   v_role text;
-  v_week date;
   v_file_name text;
   v_upload_id uuid;
   v_inserted integer;
@@ -70,24 +72,7 @@ BEGIN
   END IF;
 
   IF p_replace THEN
-    FOR v_week IN
-      SELECT DISTINCT pg_catalog.date_trunc('week', x.course_date::timestamp)::date
-      FROM pg_catalog.jsonb_to_recordset(p_courses) AS x(course_date date)
-    LOOP
-      IF EXISTS (
-        SELECT 1
-        FROM public.courses AS existing
-        JOIN public.presence_confirmations AS attendance
-          ON attendance.course_id = existing.id
-        WHERE existing.course_date BETWEEN v_week AND (v_week + 6)
-      ) THEN
-        RAISE foreign_key_violation
-          USING MESSAGE = 'Remplacement refusé : cette semaine contient des confirmations de présence. Préservez ou archivez cet historique avant de remplacer le planning.';
-      END IF;
-
-      DELETE FROM public.courses AS c
-      WHERE c.course_date BETWEEN v_week AND (v_week + 6);
-    END LOOP;
+    UPDATE public.courses SET active = false WHERE active IS TRUE;
   END IF;
 
   FOR v_file_name IN
@@ -104,12 +89,12 @@ BEGIN
 
     INSERT INTO public.courses(
       jour, debut, fin, salle, cours, formateur, course_date,
-      teacher_id, filiere, type, upload_id
+      teacher_id, filiere, type, upload_id, active
     )
     SELECT candidate.jour, candidate.debut, candidate.fin, candidate.salle,
            candidate.cours, candidate.formateur, candidate.course_date,
            candidate.teacher_id, COALESCE(candidate.filiere, ''),
-           COALESCE(candidate.type, 'Cours'), v_upload_id
+           COALESCE(candidate.type, 'Cours'), v_upload_id, true
     FROM (
       SELECT DISTINCT ON (
         x.course_date, x.jour, x.debut, x.fin,
@@ -138,7 +123,8 @@ BEGIN
     WHERE NOT EXISTS (
       SELECT 1
       FROM public.courses AS existing
-      WHERE existing.course_date = candidate.course_date
+      WHERE existing.active IS TRUE
+        AND existing.course_date = candidate.course_date
         AND existing.jour = candidate.jour
         AND existing.debut = candidate.debut
         AND existing.fin = candidate.fin
