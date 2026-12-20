@@ -803,3 +803,178 @@ h1{font-size:clamp(24px,2.1vw,32px);letter-spacing:-1.1px;color:#202833;margin:8
   body.cfpi-manager-view .schedule-grid td { height: 25px; }
   body.cfpi-manager-view .slot { min-height: 20px; }
 }
+
+
+/* Règles communes anti-débordement pour TOUTES les fenêtres et boîtes de dialogue */
+.modal-backdrop,
+#modalBackdrop.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
+  display: none;
+  place-items: center;
+  padding: clamp(8px, 2vh, 22px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.modal-backdrop.open,
+#modalBackdrop.modal-backdrop.open {
+  display: grid;
+}
+.modal-backdrop .modal,
+#modalBackdrop .modal {
+  box-sizing: border-box;
+  width: min(760px, calc(100vw - 32px));
+  max-width: 100%;
+  min-width: 0;
+  max-height: calc(100dvh - 32px);
+  height: auto;
+  min-height: 0;
+  margin: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop .modal > *,
+#modalBackdrop .modal > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.modal-backdrop .modal-head,
+#modalBackdrop .modal-head {
+  position: sticky;
+  top: -1px;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fff;
+  padding: 4px 0 10px;
+}
+.modal-backdrop .modal-head > div,
+#modalBackdrop .modal-head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.modal-backdrop .modal-head h3,
+#modalBackdrop .modal-head h3,
+.modal-backdrop .modal-sub,
+#modalBackdrop .modal-sub {
+  overflow-wrap: anywhere;
+}
+.modal-backdrop .modal-actions,
+#modalBackdrop .modal-actions {
+  position: sticky;
+  bottom: -1px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 2px;
+  margin-top: 10px;
+  background: #fff;
+}
+.modal-backdrop .modal-actions > *,
+#modalBackdrop .modal-actions > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.modal-backdrop .user-admin-list,
+#modalBackdrop .user-admin-list,
+.modal-backdrop #printFileList,
+#modalBackdrop #printFileList,
+.modal-backdrop #printFileQueue,
+#modalBackdrop #printFileQueue,
+.modal-backdrop #importResult,
+#modalBackdrop #importResult {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop .user-admin-row,
+#modalBackdrop .user-admin-row,
+.modal-backdrop .print-queue-row,
+#modalBackdrop .print-queue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 8px;
+}
+.modal-backdrop .user-admin-row > span,
+#modalBackdrop .user-admin-row > span,
+.modal-backdrop .print-queue-row > span,
+#modalBackdrop .print-queue-row > span,
+.modal-backdrop .user-admin-row > label,
+#modalBackdrop .user-admin-row > label {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop .user-admin-row .button,
+#modalBackdrop .user-admin-row .button,
+.modal-backdrop .print-queue-row .button,
+#modalBackdrop .print-queue-row .button {
+  flex: 0 1 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop input,
+.modal-backdrop select,
+.modal-backdrop textarea,
+#modalBackdrop input,
+#modalBackdrop select,
+#modalBackdrop textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.modal-backdrop table,
+#modalBackdrop table {
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .modal-backdrop,
+  #modalBackdrop.modal-backdrop {
+    align-items: center;
+    justify-items: center;
+    padding: 8px;
+  }
+  .modal-backdrop .modal,
+  #modalBackdrop .modal {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    padding: 16px 12px;
+    border-radius: 14px;
+  }
+  .modal-backdrop .modal-actions > .button,
+  #modalBackdrop .modal-actions > .button {
+    flex: 1 1 130px;
+    justify-content: center;
+  }
+  .modal-backdrop .user-admin-row,
+  #modalBackdrop .user-admin-row {
+    align-items: flex-start;
+  }
+}
+@media (max-height: 620px) {
+  .modal-backdrop,
+  #modalBackdrop.modal-backdrop {
+    align-items: start;
+    padding-block: 6px;
+  }
+  .modal-backdrop .modal,
+  #modalBackdrop .modal {
+    max-height: calc(100dvh - 12px);
+    margin-block: 0;
+  }
+}
