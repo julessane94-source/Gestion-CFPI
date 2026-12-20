@@ -3,6 +3,7 @@
 (() => {
   if (!remoteMode) return;
   let presenceTimer = null;
+  let printAlertTimer = null;
   let roomPresenceTimer = null;
   let roomPresenceLoading = false;
   let loadSharedPromise = null;
@@ -108,6 +109,7 @@
 
   function showLogin(message = '', retrySession = null) {
     if (presenceTimer) clearInterval(presenceTimer);
+    if (printAlertTimer) clearInterval(printAlertTimer);
     if (roomPresenceTimer) clearInterval(roomPresenceTimer);
     coursePresenceStatuses.clear();
     currentProfile = null;
@@ -210,30 +212,38 @@
   $('.heading-actions').append(printSoundButton);
   printSoundButton.onclick=async()=>{
     try{
-      const Audio=window.AudioContext||window.webkitAudioContext;
-      if(!Audio)throw Error('Son indisponible dans ce navigateur');
-      printAudio=printAudio||new Audio();
+      const AudioContextCtor=window.AudioContext||window.webkitAudioContext;
+      if(!AudioContextCtor)throw Error('Le son n’est pas pris en charge par ce navigateur.');
+      printAudio=printAudio||new AudioContextCtor();
       await printAudio.resume();
-      if(printAudio.state!=='running')throw Error('Son bloqué par le navigateur');
+      if(printAudio.state!=='running')throw Error('Le navigateur bloque le son. Autorisez le son de ce site puis réessayez.');
       printSoundEnabled=true;
+      if('Notification' in window && Notification.permission==='default'){
+        try{await Notification.requestPermission()}catch{}
+      }
       printSoundButton.textContent='♫ Alertes sonores activées';
+      printSoundButton.title='Les alertes sonores sont actives tant que cette page reste ouverte.';
       playPrintSound();
-      toast('Alertes sonores activées pour cette session.');
+      toast('Son activé. Les nouveaux documents imprimés seront signalés automatiquement.');
       void refreshPrintCompletionAlerts();
     }catch(error){toast(error.message||'Impossible d’activer le son.');}
   };
   function playPrintSound(message){
     if(!printSoundEnabled||!printAudio)return;
     try{
-      const oscillator=printAudio.createOscillator(),gain=printAudio.createGain(),now=printAudio.currentTime;
-      oscillator.frequency.value=740;
-      gain.gain.setValueAtTime(0.12,now);
-      gain.gain.exponentialRampToValueAtTime(0.001,now+0.4);
-      oscillator.connect(gain);gain.connect(printAudio.destination);
-      oscillator.start(now);oscillator.stop(now+0.4);
+      const now=printAudio.currentTime;
+      [740,980].forEach((frequency,index)=>{
+        const oscillator=printAudio.createOscillator(),gain=printAudio.createGain(),start=now+index*0.18;
+        oscillator.type='sine';oscillator.frequency.value=frequency;
+        gain.gain.setValueAtTime(0.0001,start);
+        gain.gain.exponentialRampToValueAtTime(0.16,start+0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001,start+0.32);
+        oscillator.connect(gain);gain.connect(printAudio.destination);
+        oscillator.start(start);oscillator.stop(start+0.34);
+      });
       if(message&&window.speechSynthesis&&window.SpeechSynthesisUtterance){
-        const speech=new SpeechSynthesisUtterance(message);speech.lang='fr-FR';
-        window.speechSynthesis.speak(speech);
+        const speech=new SpeechSynthesisUtterance(message);speech.lang='fr-FR';speech.rate=1;
+        window.speechSynthesis.cancel();window.speechSynthesis.speak(speech);
       }
     }catch(error){console.warn('Alerte sonore indisponible',error)}
   }
@@ -251,7 +261,13 @@
       fresh.forEach(file=>{
         const message='Votre document '+file.file_name+' est imprimé. Passez le récupérer.';
         if(!visualPrintAlerts.has(file.id)){toast(message);visualPrintAlerts.add(file.id);}
-        if(printSoundEnabled){playPrintSound(message);seen.push(file.id);}
+        if(printSoundEnabled){
+          playPrintSound(message);
+          if('Notification' in window&&Notification.permission==='granted'){
+            try{new Notification('CFPI · Document imprimé',{body:message,tag:'cfpi-print-'+file.id})}catch(error){console.warn('Notification système indisponible',error)}
+          }
+          seen.push(file.id);
+        }
       });
       if(printSoundEnabled&&fresh.length){try{localStorage.setItem(key,JSON.stringify(seen))}catch{}}
     }finally{printAlertLoading=false}
@@ -488,7 +504,6 @@
     if(!currentProfile)return;
     if(currentProfile.role==='chef_travaux'){await requestUpcomingPresence().catch(error=>console.warn('Demandes de présence indisponibles',error));return}
     if(currentProfile.role==='direction')return;
-    void refreshPrintCompletionAlerts().catch(error=>console.warn('Suivi des impressions indisponible',error));
     if(!currentProfile.teacher_id)return;
     const {data,error}=await supabaseClient.from('presence_confirmations').select('id,session_date,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).gte('session_date',todayLocalDate()).eq('status','pending');
     if(error){const message=error.message||'Erreur de lecture Supabase';if(message!==presenceReadError){presenceReadError=message;toast(`Demandes de présence non chargées : ${message}`)}return}
@@ -1044,8 +1059,13 @@
       roomPresenceTimer=setInterval(()=>void refreshRoomPresence().catch(error=>console.warn('État des salles non actualisé',error)),15000);
       void withTimeout(cleanupExpiredPrintFiles(), 'Nettoyage du dépôt', 10000).catch(error => console.warn('Nettoyage hebdomadaire différé', error));
       if(presenceTimer)clearInterval(presenceTimer);
+      if(printAlertTimer)clearInterval(printAlertTimer);
       void withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error));
       presenceTimer=setInterval(()=>withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error)),60000);
+      if(currentProfile.role==='formateur'){
+        void refreshPrintCompletionAlerts().catch(error=>console.warn('Suivi des impressions indisponible',error));
+        printAlertTimer=setInterval(()=>void refreshPrintCompletionAlerts().catch(error=>console.warn('Suivi des impressions indisponible',error)),15000);
+      }
     } catch (error) {
       const location = error.stack?.split('\n').slice(1, 3).join(' ').trim();
       showLogin(`Connexion établie, mais le chargement du compte a échoué : ${error.message || 'erreur réseau inconnue.'}${location ? ` (${location})` : ''}`, session);
