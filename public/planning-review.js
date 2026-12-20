@@ -390,6 +390,7 @@ renderPreview=list=>{
         rows.map(({course,index})=>'<tr>'+fields.map(field=>{
           const value=escapeHtml(course[field]||'');
           const control=field==='jour'?'<select data-row="'+index+'" data-field="jour">'+weekdays.map(day=>'<option '+(day===course.jour?'selected':'')+'>'+day+'</option>').join('')+'</select>':
+            field==='formateur'&&!String(course.formateur||'').trim()?'<select aria-label="Formateur obligatoire" data-row="'+index+'" data-field="formateur" required><option value="">— Choisir le formateur —</option>'+teachers.filter(t=>t.active).map(t=>'<option value="'+escapeHtml(t.full_name)+'">'+escapeHtml(t.full_name)+'</option>').join('')+'</select>':
             '<input aria-label="'+field+'" data-row="'+index+'" data-field="'+field+'" type="'+(['debut','fin'].includes(field)?'time':'text')+'" value="'+value+'">';
           const suggestion=field==='formateur'?suggestedPlanningTeacher(course.formateur):null;
           return '<td>'+control+(suggestion?'<button class="button button-light" data-associate="'+index+'">Associer à '+escapeHtml(suggestion.full_name)+'</button>':'')+(field==='jour'&&course.course_date?'<small>'+escapeHtml(course.course_date)+'</small>':'')+'</td>';
@@ -414,7 +415,13 @@ renderPreview=list=>{
     }
     renderPreview(list);
   });
-  if(list.some(c=>!c.course_date))$('#confirmImport').disabled=true;
+  const missingTeachers=list.filter(course=>!String(course.formateur||'').trim()).length;
+  if(missingTeachers){
+    const warning=document.createElement('div');
+    warning.className='error-list';
+    warning.innerHTML='<strong>Formateur obligatoire</strong><br>'+missingTeachers+' cours n’ont pas de formateur. Le chef des travaux doit sélectionner un formateur dans chaque case vide avant de pouvoir enregistrer le planning.';
+    result.prepend(warning);
+  }
   if(planningImportFailures.size){
     const warnings=document.createElement('div');
     warnings.className='error-list';
@@ -442,6 +449,7 @@ renderPreview=list=>{
     const row=list[Number(button.dataset.associate)],teacher=suggestedPlanningTeacher(row.formateur);
     if(teacher){row.formateur=teacher.full_name;renderPreview(list)}
   });
+  $('#confirmImport').disabled=list.some(course=>!course.course_date||!String(course.formateur||'').trim())||planningImportFailures.size>0;
 };
 
 // La grille suit les heures de début et de fin du planning importé.
