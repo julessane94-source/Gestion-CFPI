@@ -1087,10 +1087,6 @@
     });
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
     if(items.some(item=>!String(item.formateur||'').trim()))throw Error('Import bloqué : chaque cours doit être associé à un formateur. Complétez toutes les cases Formateur dans l’aperçu.');
-    const deduplicated=planningDeduplicateCourses(items,replace?[]:courses);
-    items=deduplicated.items;
-    window.lastSkippedDuplicateCount=deduplicated.skipped;
-    if(!items.length){window.lastPersistedCourseCount=0;return;}
     items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
     const knownRooms = [...rooms];
     items = items.map(item => {
@@ -1098,6 +1094,10 @@
       if (roomKey(salle) !== roomKey('À préciser') && !knownRooms.some(room => roomKey(room.name) === roomKey(salle))) knownRooms.push({ name: salle });
       return { ...item, salle };
     });
+    const deduplicated=planningDeduplicateCourses(items,replace?[]:courses);
+    items=deduplicated.items;
+    window.lastSkippedDuplicateCount=deduplicated.skipped;
+    if(!items.length){window.lastPersistedCourseCount=0;return;}
     const knownTeachers=[...teachers];
     const teacherNames=[];
     for(const item of items){
@@ -1144,7 +1144,8 @@
     localPreview(list);
     const button = $('#confirmImport');
     const replacingPreview=$('#importMode')?.value==='replace';
-    const duplicatePreview=planningDeduplicateCourses(list,replacingPreview?[]:courses);
+    const normalizedPreview=resolvePlanningTeacherNames(list.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
+    const duplicatePreview=planningDeduplicateCourses(normalizedPreview,replacingPreview?[]:courses);
     if(duplicatePreview.skipped){
       $('#importResult').insertAdjacentHTML('afterbegin',`<div class="modal-note"><strong>${duplicatePreview.skipped} doublon(s) exact(s) détecté(s).</strong> Ils seront ignorés à l’enregistrement. Aucun cours déjà présent ni aucune confirmation de présence ne sera supprimé.</div>`);
     }
