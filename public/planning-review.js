@@ -1,5 +1,6 @@
 // Afficher et corriger chaque ligne reconnue avant l’enregistrement.
 let planningImportSources=[];
+let planningImportDuplicateCount=0;
 let planningImportFailures=new Map();
 const planningSourceWeeks=new Map();
 const planningAmbiguousSources=new Set();
@@ -315,6 +316,7 @@ readFile=async files=>{
   const selected=Array.from(files||[]);
   if(!selected.length)return;
   planningImportSources=selected.map(file=>file.name);
+  planningImportDuplicateCount=0;
   planningImportFailures=new Map();
   planningSourceWeeks.clear();
   planningAmbiguousSources.clear();
@@ -340,6 +342,9 @@ renderPreview=list=>{
   renderBasicPreview(list);
   const result=$('#importResult');
   if(!result)return;
+  if(planningImportDuplicateCount){
+    result.insertAdjacentHTML('afterbegin','<div class="modal-note"><strong>'+planningImportDuplicateCount+' doublon(s) exact(s) dans les fichiers sélectionnés ont été ignorés.</strong> Une seule occurrence de chaque cours est conservée dans l’aperçu.</div>');
+  }
   if(!list.length&&!planningImportFailures.size){
     result.innerHTML='<p class="modal-sub">Aucun cours reconnu. Les cases vides et les pauses sont ignorées.</p>';
     $('#confirmImport').disabled=true;
