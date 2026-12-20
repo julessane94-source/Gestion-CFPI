@@ -1146,9 +1146,8 @@
     const replacingPreview=$('#importMode')?.value==='replace';
     const normalizedPreview=resolvePlanningTeacherNames(list.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
     const duplicatePreview=planningDeduplicateCourses(normalizedPreview,replacingPreview?[]:courses);
-    const totalDuplicatePreview=Number(planningImportDuplicateCount||0)+duplicatePreview.skipped;
-    if(totalDuplicatePreview){
-      $('#importResult').insertAdjacentHTML('afterbegin',`<div class="modal-note"><strong>${totalDuplicatePreview} doublon(s) exact(s) détecté(s).</strong> Ils seront ignorés à l’enregistrement. Aucun cours déjà présent ni aucune confirmation de présence ne sera supprimé.</div>`);
+    if(duplicatePreview.skipped){
+      $('#importResult').insertAdjacentHTML('afterbegin',`<div class="modal-note"><strong>${duplicatePreview.skipped} doublon(s) déjà présents ou répétés entre fichiers.</strong> Ils seront ignorés à l’enregistrement. Aucun cours déjà présent ni aucune confirmation de présence ne sera supprimé.</div>`);
     }
     button.onclick = async () => {
       if (button.disabled) return;
