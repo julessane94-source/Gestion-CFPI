@@ -742,11 +742,7 @@
         if(!file||!window.confirm('Supprimer définitivement « '+file.file_name+' » et tous ses cours du planning ?'))return;
         button.disabled=true;button.textContent='Suppression…';
         let removed,errorMessage;const {data:rpcCount,error:rpcError}=await supabaseClient.rpc('revoke_schedule_upload',{p_upload_id:file.id});
-        if(!rpcError)removed=rpcCount;else if(['PGRST202','42883'].includes(rpcError.code)||rpcError.status===404){
-          const {data:deleted,error:deleteError}=await supabaseClient.from('courses').delete().eq('upload_id',file.id).select('id');
-          if(deleteError)errorMessage=deleteError.message;
-          else {removed=deleted?.length||0;const {data:removedUpload,error:uploadError}=await supabaseClient.from('schedule_uploads').delete().eq('id',file.id).eq('status','active').select('id').maybeSingle();if(uploadError||!removedUpload)errorMessage=uploadError?.message||'La fiche est introuvable ou déjà supprimée.'}
-        }else errorMessage=rpcError.message;
+        if(!rpcError)removed=rpcCount;else errorMessage='Suppression atomique indisponible : '+rpcError.message+'. Aucun cours n’a été supprimé.';
         if(errorMessage){button.disabled=false;button.textContent='Supprimer';box.insertAdjacentHTML('afterbegin','<div class="error-list">Suppression impossible : '+escapeHtml(errorMessage)+'.</div>');return}
         courses=courses.filter(course=>course.upload_id!==file.id);render();toast('Import supprimé · '+Number(removed||0)+' cours effacé(s) du planning');await openScheduleUploads();
       });
@@ -1120,39 +1116,20 @@
       const { error } = await supabaseClient.from('rooms').upsert(newRooms, { onConflict: 'name' });
       if (error) throw error;
     }
-    const replacedWeeks=new Set(items.map(item=>planningMonday(item.course_date)));
-    if (replace) {
-      for(const monday of replacedWeeks){
-        const {error}=await supabaseClient.from('courses').delete().gte('course_date',monday).lte('course_date',planningDateForDay(monday,'Dimanche'));
-        if(error)throw error;
-      }
-    }
-    const groups = new Map();
-    for (const item of items) {
-      const fileName = item.upload_file_name || '';
-      if (!groups.has(fileName)) groups.set(fileName, []);
-      groups.get(fileName).push(item);
-    }
-    const saved = [];
-    for (const [fileName, group] of groups) {
-      let uploadId = null;
-      if (fileName) {
-        const { data: batch, error: batchError } = await supabaseClient.from('schedule_uploads')
-          .insert({ file_name: fileName, imported_by: currentProfile.id, course_count: group.length }).select('id').single();
-        if (batchError) throw batchError;
-        uploadId = batch.id;
-      }
-      const rows = group.map(({ jour, debut, fin, salle, cours, formateur, course_date, filiere = '', type = 'Cours' }) => ({ jour, debut, fin, salle, cours, formateur, course_date, teacher_id: matchingPlanningTeacher(formateur,teachers)?.id || null, filiere, type, upload_id: uploadId }));
-      const { data, error } = await supabaseClient.from('courses').insert(rows)
-        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id,course_date');
-      if (error) {
-        if (uploadId) await supabaseClient.from('schedule_uploads').update({ status: 'revoked' }).eq('id', uploadId);
-        throw error;
-      }
-      saved.push(...(data || []));
-    }
-    courses = replace ? [...courses.filter(c=>!c.course_date||!replacedWeeks.has(planningMonday(c.course_date))),...saved] : [...courses, ...saved];
-    if (newRooms.length) rooms = [...rooms, ...newRooms];
+    const payload=items.map(item=>({
+      jour:item.jour,debut:item.debut,fin:item.fin,salle:item.salle,cours:item.cours,
+      formateur:item.formateur,course_date:item.course_date,
+      teacher_id:matchingPlanningTeacher(item.formateur,teachers)?.id||null,
+      filiere:item.filiere||'',type:item.type||'Cours',
+      upload_file_name:item.upload_file_name||''
+    }));
+    const {data:insertedCount,error:persistError}=await supabaseClient.rpc('persist_planning_courses',{
+      p_courses:payload,p_replace:replace
+    });
+    if(persistError)throw persistError;
+    window.lastPersistedCourseCount=Number(insertedCount||0);
+    await window.refreshPlanningForConflicts();
+    if(newRooms.length)rooms=[...rooms,...newRooms];
     render();
   }
 
@@ -1166,12 +1143,14 @@
       button.textContent = 'Enregistrement…';
       try {
         const replace = $('#importMode').value === 'replace';
+        window.lastPersistedCourseCount=null;
         if (replace && !window.confirm('Remplacer les cours des semaines présentes dans les fichiers importés ? Les autres semaines seront conservées.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
         await persistSharedCourses(list, { replace });
+        const savedCount=Number.isFinite(window.lastPersistedCourseCount)?window.lastPersistedCourseCount:list.length;
         const firstDate=list.map(c=>c.course_date).filter(Boolean).sort()[0];
         if(firstDate){selectedDate=new Date(firstDate+'T12:00:00');activeDate=selectedDate;render()}
         closeModal();
-        toast(replace ? `Planning remplacé par ${list.length} cours` : `${list.length} cours ajoutés au planning`);
+        toast(replace ? `Planning remplacé · ${savedCount} cours enregistrés` : `${savedCount} cours ajoutés au planning`);
       } catch (error) {
         button.disabled = false;
         button.textContent = 'Réessayer l’enregistrement';
