@@ -1144,7 +1144,7 @@
     const weekInput=$('#importWeek');
     if(remoteMode&&weekInput?.value){
       const monday=planningMonday(weekInput.value);
-      list.forEach(item=>{if(!item.course_date)item.course_date=planningDateForDay(monday,item.jour);});
+      list.forEach(item=>{item.course_date=planningDateForDay(monday,item.jour);});
     }
     localPreview(list);
     const button = $('#confirmImport');
