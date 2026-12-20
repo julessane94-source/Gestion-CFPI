@@ -5,8 +5,13 @@
   let presenceTimer = null;
   let loadSharedPromise = null;
   let presenceNeedsAssignment = 0;
+  let presenceSummary = {total:0,eligible:0,missing:0};
   const announcedPresence = new Set();
   let presenceReadError = '';
+  let printAudio = null;
+  let printSoundEnabled = false;
+  let printAlertLoading = false;
+  const visualPrintAlerts = new Set();
   const shell = document.querySelector('.app-shell');
   shell.style.display = 'none';
   const gate = document.createElement('main');
@@ -149,6 +154,7 @@
     dateLegacyButton.hidden=!isManager;
     $('#printInbox').hidden = !canOversee;
     printDashboardButton.hidden=!isManager;
+    printSoundButton.hidden=currentProfile.role!=='formateur';
     if (isDirector) { $('#manageScheduleUploads').lastChild.textContent = 'Historique des imports'; $('#printInbox').lastChild.textContent = 'Dépôts des formateurs'; }
     $('#myPrintSpace').hidden = canOversee;
     logout.hidden = false;
@@ -193,6 +199,59 @@
   printDashboardButton.textContent='▣ Imprimer les documents';
   $('.heading-actions').append(printDashboardButton);
   printDashboardButton.onclick=openPrintInbox;
+  const printSoundButton=document.createElement('button');
+  printSoundButton.className='button button-light';
+  printSoundButton.hidden=true;
+  printSoundButton.textContent='♫ Activer les alertes sonores';
+  $('.heading-actions').append(printSoundButton);
+  printSoundButton.onclick=async()=>{
+    try{
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(!Audio)throw Error('Son indisponible dans ce navigateur');
+      printAudio=printAudio||new Audio();
+      await printAudio.resume();
+      if(printAudio.state!=='running')throw Error('Son bloqué par le navigateur');
+      printSoundEnabled=true;
+      printSoundButton.textContent='♫ Alertes sonores activées';
+      playPrintSound();
+      toast('Alertes sonores activées pour cette session.');
+      void refreshPrintCompletionAlerts();
+    }catch(error){toast(error.message||'Impossible d’activer le son.');}
+  };
+  function playPrintSound(message){
+    if(!printSoundEnabled||!printAudio)return;
+    try{
+      const oscillator=printAudio.createOscillator(),gain=printAudio.createGain(),now=printAudio.currentTime;
+      oscillator.frequency.value=740;
+      gain.gain.setValueAtTime(0.12,now);
+      gain.gain.exponentialRampToValueAtTime(0.001,now+0.4);
+      oscillator.connect(gain);gain.connect(printAudio.destination);
+      oscillator.start(now);oscillator.stop(now+0.4);
+      if(message&&window.speechSynthesis&&window.SpeechSynthesisUtterance){
+        const speech=new SpeechSynthesisUtterance(message);speech.lang='fr-FR';
+        window.speechSynthesis.speak(speech);
+      }
+    }catch(error){console.warn('Alerte sonore indisponible',error)}
+  }
+  async function refreshPrintCompletionAlerts(){
+    if(currentProfile?.role!=='formateur'||printAlertLoading)return;
+    printAlertLoading=true;
+    try{
+      const {data,error}=await supabaseClient.from('print_submissions')
+        .select('id,file_name,printed_at').eq('user_id',currentProfile.id)
+        .eq('week_start',startOfCurrentWeek()).order('printed_at',{ascending:true});
+      if(error)return;
+      const key='cfpi-print-seen-'+currentProfile.id;
+      let seen=[];try{seen=JSON.parse(localStorage.getItem(key)||'[]')}catch{}
+      const fresh=(data||[]).filter(file=>file.printed_at&&!seen.includes(file.id));
+      fresh.forEach(file=>{
+        const message='Votre document '+file.file_name+' est imprimé. Passez le récupérer.';
+        if(!visualPrintAlerts.has(file.id)){toast(message);visualPrintAlerts.add(file.id);}
+        if(printSoundEnabled){playPrintSound(message);seen.push(file.id);}
+      });
+      if(printSoundEnabled&&fresh.length){try{localStorage.setItem(key,JSON.stringify(seen))}catch{}}
+    }finally{printAlertLoading=false}
+  }
 
   async function openUndatedCourses(){
     if(currentProfile?.role!=='chef_travaux')return;
@@ -379,25 +438,37 @@
     };
   }
   function todayLocalDate(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()),part=type=>parts.find(item=>item.type===type)?.value;return `${part('year')}-${part('month')}-${part('day')}`}
-  async function requestUpcomingPresence(){
+  async function requestUpcomingPresence(date=todayLocalDate()){
     if(currentProfile?.role!=='chef_travaux')throw new Error('Action réservée au chef des travaux.');
-    const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Dakar'})),date=todayLocalDate(),day=weekdays[(now.getDay()+6)%7],minute=now.getHours()*60+now.getMinutes(),teacherByName=new Map(teachers.filter(t=>t.active).map(t=>[t.full_name.trim().toLocaleLowerCase('fr'),t.id]));
-    const upcoming=courses.filter(course=>course.course_date===date&&course.jour===day&&toMin(course.fin)>minute);
-    presenceNeedsAssignment=upcoming.length;
-    if(!upcoming.length)return 0;
-    const requests=upcoming.map(course=>({course,request:{course_id:course.id,session_date:date,teacher_id:course.teacher_id||teacherByName.get(course.formateur.trim().toLocaleLowerCase('fr'))}})).filter(item=>item.request.teacher_id&&!/^à préciser$/i.test(item.course.formateur.trim())).map(item=>item.request);
-    presenceNeedsAssignment=upcoming.length-requests.length;
+    const requests=presenceRequestsForDate(date);
     if(!requests.length)return 0;
     const result=await supabaseClient.from('presence_confirmations').upsert(requests,{onConflict:'course_id,session_date',ignoreDuplicates:true}).select('id');
     if(result.error)throw new Error(`Envoi impossible : ${result.error.message||'Supabase a refusé les demandes.'}`);
-    return requests.length;
+    return result.data?.length||0;
+  }
+  function presenceRequestsForDate(date){
+    const today=courses.filter(course=>course.course_date===date);
+    const requests=today.filter(course=>course.id!=null).map(course=>({
+      course_id:course.id,session_date:date,
+      teacher_id:course.teacher_id||matchingPlanningTeacher(course.formateur,teachers)?.id
+    })).filter(request=>request.teacher_id);
+    presenceNeedsAssignment=today.length-requests.length;
+    presenceSummary={total:today.length,eligible:requests.length,missing:presenceNeedsAssignment};
+    return requests;
+  }
+  function presenceSummaryText(date){
+    const undated=courses.filter(course=>!course.course_date).length;
+    if(!presenceSummary.total)return 'Aucun cours daté du '+date+'.'+(undated?' '+undated+' ancien(s) cours sans date : utilisez « Dater les anciens cours » si nécessaire.':'');
+    return presenceSummary.total+' cours le '+date+' · '+presenceSummary.eligible+' avec formateur associé.'+
+      (presenceSummary.missing?' '+presenceSummary.missing+' cours sans formateur associé.':'');
   }
   async function refreshPresenceAlerts(){
     if(!currentProfile)return;
     if(currentProfile.role==='chef_travaux'){await requestUpcomingPresence().catch(error=>console.warn('Demandes de présence indisponibles',error));return}
     if(currentProfile.role==='direction')return;
+    void refreshPrintCompletionAlerts().catch(error=>console.warn('Suivi des impressions indisponible',error));
     if(!currentProfile.teacher_id)return;
-    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).eq('session_date',todayLocalDate()).eq('status','pending');
+    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,session_date,courses(cours,salle,debut)').eq('teacher_id',currentProfile.teacher_id).gte('session_date',todayLocalDate()).eq('status','pending');
     if(error){const message=error.message||'Erreur de lecture Supabase';if(message!==presenceReadError){presenceReadError=message;toast(`Demandes de présence non chargées : ${message}`)}return}
     presenceReadError='';
     const pending=data||[];$('#myPresence').textContent=`✓ Confirmer ma présence${pending.length?` (${pending.length})`:''}`;
@@ -405,11 +476,30 @@
     fresh.forEach(item=>announcedPresence.add(item.id));
     if(fresh.length)toast(`Nouvelle demande : confirmez votre présence pour ${fresh[0].courses?.cours||'votre cours'} en ${fresh[0].courses?.salle||'salle'}.`);
   }
-  async function openPresence(manager){
-    manager=currentProfile?.role!=='formateur';const canManage=currentProfile?.role==='chef_travaux';let created=0,sendError='';if(canManage){try{created=await requestUpcomingPresence()}catch(error){sendError=error.message}}
-    const date=todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Présences du jour':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div>${canManage?'<button class=\"button button-primary\" id=\"sendPresenceRequests\" type=\"button\">Envoyer / actualiser les demandes de présence</button>':''}<div id=\"presenceSendStatus\"></div><div id=\"presenceList\">Chargement…</div>`);$('#closeModal').onclick=closeModal;
-    if(canManage){const status=$('#presenceSendStatus');if(sendError)status.innerHTML='<div class="error-list">'+escapeHtml(sendError)+'</div>';else if(created||presenceNeedsAssignment)status.innerHTML='<p class="pill-ok">'+created+' demande(s) préparée(s) pour les formateurs.'+(presenceNeedsAssignment?'<br>'+presenceNeedsAssignment+' cours conservé(s) dans le planning, mais sans formateur associé. Complétez leur affectation pour demander la présence.':'')+'</p>';$('#sendPresenceRequests').onclick=async()=>{const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';try{const count=await requestUpcomingPresence();await openPresence(true);toast(count?count+' demande(s) disponibles dans les espaces formateurs.':'Aucune demande envoyée; consultez le détail ci-dessus.')}catch(err){status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>'}finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}}}
-    const {data,error}=await supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)').eq('session_date',date).order('id');
+  async function openPresence(manager,selectedDay=todayLocalDate()){
+    manager=currentProfile?.role!=='formateur';const canManage=currentProfile?.role==='chef_travaux';
+    const date=manager?selectedDay:todayLocalDate();openModal(`<div class="modal-head"><div><h3>${manager?'Suivi des présences':'Confirmer ma présence'}</h3><p class="modal-sub">${manager?'Suivi des réponses des formateurs par séance.':'Répondez à la demande pour chaque séance prévue aujourd’hui.'}</p></div><button class="close-modal" id="closeModal">×</button></div>${canManage?'<label>Journée du planning <input id="presenceDate" type="date"></label><button class=\"button button-primary\" id=\"sendPresenceRequests\" type=\"button\">Envoyer / actualiser les demandes de présence</button>':''}<div id=\"presenceSendStatus\"></div><div id=\"presenceList\">Chargement…</div>`);$('#closeModal').onclick=closeModal;
+    if(canManage){
+      const dateInput=$('#presenceDate');dateInput.value=date;
+      dateInput.onchange=()=>{if(dateInput.value)void openPresence(true,dateInput.value)};
+      presenceRequestsForDate(date);
+      const status=$('#presenceSendStatus');
+      status.innerHTML='<p class="modal-sub">'+escapeHtml(presenceSummaryText(date))+'</p>';
+      $('#sendPresenceRequests').onclick=async()=>{
+        const button=$('#sendPresenceRequests');button.disabled=true;button.textContent='Envoi…';
+        try{
+          const count=await requestUpcomingPresence(date);
+          await openPresence(true,date);
+          const updated=$('#presenceSendStatus');
+          if(updated)updated.insertAdjacentHTML('beforeend','<p class="pill-ok">'+(count?count+' nouvelle(s) demande(s) créée(s).':'Aucune nouvelle demande nécessaire ou possible. Les demandes existantes figurent ci-dessous.')+'</p>');
+        }catch(err){
+          status.innerHTML='<div class="error-list">'+escapeHtml(err.message||'Envoi impossible.')+'</div>';
+        }finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}
+      };
+    }
+    let presenceQuery=supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)');
+    presenceQuery=manager?presenceQuery.eq('session_date',date):presenceQuery.gte('session_date',date).eq('teacher_id',currentProfile.teacher_id);
+    const {data,error}=await presenceQuery.order('session_date').order('id');
     if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations : '+escapeHtml(error.message||'erreur Supabase')+'.</div>';return}
     const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
     $('#presenceList').innerHTML=list.length?`<div class="user-admin-list">${list.map(item=>{const course=item.courses||{};return `<div class="user-admin-row"><span><strong>${escapeHtml(manager?(names.get(item.teacher_id)||course.formateur):`${course.debut} · ${course.cours}`)}</strong><small>${escapeHtml(course.salle||'')} · ${course.debut||''}–${course.fin||''} · ${item.status==='pending'?'En attente':item.status==='present'?'Présence confirmée':'Absent'}</small></span>${!manager&&item.status==='pending'?`<button class="button button-primary" data-presence="present" data-id="${item.id}">Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="${item.id}">Absent(e)</button>`:''}</div>`}).join('')}</div>`:'<p class="modal-sub">Aucune demande en attente. Le chef des travaux peut utiliser « Envoyer / actualiser les demandes » pour créer les demandes des cours à venir.</p>';
@@ -445,8 +535,18 @@
       const { data } = await supabaseClient.from('profiles').select('id,full_name').in('id', userIds);
       names = new Map((data || []).map(profile => [profile.id, profile.full_name]));
     }
-    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button>` : ''}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
+    container.innerHTML = list.length ? `<div class="user-admin-list">${list.map(file => `<div class="user-admin-row"><span class="avatar">▣</span><span><strong>${escapeHtml(file.file_name)}</strong><small>${manager ? `${escapeHtml(names.get(file.user_id) || 'Formateur')} · ` : ''}${new Date(file.uploaded_at).toLocaleString('fr-FR')} · ${file.copies||1} copie(s) · ${(file.size_bytes / 1024 / 1024).toFixed(1)} Mo</small></span>${manager ? `<button class="button button-primary" data-print-now="${file.id}">Imprimer (${file.copies||1})</button><button class="button button-light" data-print-complete="${file.id}" ${file.printed_at?'disabled':''}>${file.printed_at?'Imprimé ✓':'Marquer comme imprimé'}</button>` : (file.printed_at?'<small>Imprimé ✓ · À récupérer</small>':'')}<button class="button button-light" data-print-download="${file.id}">Télécharger</button><button class="button button-light" data-print-delete="${file.id}">Supprimer</button></div>`).join('')}</div>` : '<p class="modal-sub">Aucun fichier à imprimer déposé cette semaine.</p>';
     if (currentProfile?.role === 'direction') container.querySelectorAll('[data-print-delete]').forEach(button => button.remove());
+    container.querySelectorAll('[data-print-complete]').forEach(button=>button.onclick=async()=>{
+      if(currentProfile?.role!=='chef_travaux')return;
+      button.disabled=true;
+      const {data,error}=await supabaseClient.from('print_submissions')
+        .update({printed_at:new Date().toISOString()}).eq('id',button.dataset.printComplete)
+        .select('id,printed_at').single();
+      if(error||!data){button.disabled=false;return toast('Confirmation impossible. Vérifiez la migration print-completion.sql.');}
+      toast('Document marqué comme imprimé. Le formateur sera averti.');
+      await loadPrintFiles(container,true);
+    });
     container.querySelectorAll('[data-print-now]').forEach(button => button.onclick = async () => {
       const file=list.find(item=>item.id===button.dataset.printNow),printWindow=window.open('about:blank','_blank');
       if(!printWindow)return toast('Autorisez les fenêtres surgissantes pour imprimer.');
@@ -489,15 +589,26 @@
   }
 
   async function loadPrintFiles(container, manager) {
-    const query = supabaseClient.from('print_submissions')
-      .select('id,user_id,file_name,storage_path,size_bytes,copies,mime_type,uploaded_at,week_start')
-      .eq('week_start', startOfCurrentWeek()).order('uploaded_at', { ascending: true });
-    const { data, error } = manager ? await query : await query.eq('user_id', currentProfile.id);
+    const makeQuery=withCompletion=>{
+      let query=supabaseClient.from('print_submissions')
+        .select('id,user_id,file_name,storage_path,size_bytes,copies,mime_type,uploaded_at,week_start'+(withCompletion?',printed_at':''))
+        .eq('week_start',startOfCurrentWeek()).order('uploaded_at',{ascending:true});
+      return manager?query:query.eq('user_id',currentProfile.id);
+    };
+    let {data,error}=await makeQuery(true),completionAvailable=true;
+    if(error&&(error.code==='42703'||error.code==='PGRST204'||String(error.message).includes('printed_at'))){
+      completionAvailable=false;
+      ({data,error}=await makeQuery(false));
+    }
     if (error) {
       container.innerHTML = '<div class="error-list">Impossible de charger le dépôt. Appliquez le script SQL uploads-and-print-drop.sql dans Supabase.</div>';
       return;
     }
     await renderPrintFiles(data || [], container, manager);
+    if(!completionAvailable){
+      container.querySelectorAll('[data-print-complete]').forEach(button=>button.remove());
+      if(manager)container.insertAdjacentHTML('afterbegin','<p class="modal-sub">La confirmation d’impression nécessite la migration print-completion.sql.</p>');
+    }
   }
 
   async function openMyPrintSpace() {
