@@ -1087,6 +1087,10 @@
     });
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
     if(items.some(item=>!String(item.formateur||'').trim()))throw Error('Import bloqué : chaque cours doit être associé à un formateur. Complétez toutes les cases Formateur dans l’aperçu.');
+    const deduplicated=planningDeduplicateCourses(items,replace?[]:courses);
+    items=deduplicated.items;
+    window.lastSkippedDuplicateCount=deduplicated.skipped;
+    if(!items.length){window.lastPersistedCourseCount=0;return;}
     items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
     const knownRooms = [...rooms];
     items = items.map(item => {
@@ -1123,11 +1127,13 @@
       filiere:item.filiere||'',type:item.type||'Cours',
       upload_file_name:item.upload_file_name||''
     }));
+    const requestedCount=items.length;
     const {data:insertedCount,error:persistError}=await supabaseClient.rpc('persist_planning_courses',{
       p_courses:payload,p_replace:replace
     });
     if(persistError)throw persistError;
     window.lastPersistedCourseCount=Number(insertedCount||0);
+    window.lastSkippedDuplicateCount=Number(window.lastSkippedDuplicateCount||0)+Math.max(0,requestedCount-Number(insertedCount||0));
     await window.refreshPlanningForConflicts();
     if(newRooms.length)rooms=[...rooms,...newRooms];
     render();
@@ -1135,22 +1141,37 @@
 
   const localPreview = renderPreview;
   renderPreview = list => {
+    const weekInput=$('#importWeek');
+    if(remoteMode&&weekInput?.value){
+      const monday=planningMonday(weekInput.value);
+      list.forEach(item=>{if(!item.course_date)item.course_date=planningDateForDay(monday,item.jour);});
+    }
     localPreview(list);
     const button = $('#confirmImport');
+    const needsWeek=remoteMode&&list.some(item=>!item.course_date);
+    if(needsWeek){
+      button.disabled=true;
+      $('#importResult').insertAdjacentHTML('afterbegin','<div class="error-list">Sélectionnez le lundi de la semaine à importer avant de pouvoir enregistrer les cours.</div>');
+    }
+    const replacingPreview=$('#importMode')?.value==='replace';
+    const duplicatePreview=planningDeduplicateCourses(list,replacingPreview?[]:courses);
+    if(duplicatePreview.skipped){
+      $('#importResult').insertAdjacentHTML('afterbegin',`<div class="modal-note"><strong>${duplicatePreview.skipped} doublon(s) exact(s) détecté(s).</strong> Ils seront ignorés à l’enregistrement. Aucun cours déjà présent ni aucune confirmation de présence ne sera supprimé.</div>`);
+    }
     button.onclick = async () => {
       if (button.disabled) return;
       button.disabled = true;
       button.textContent = 'Enregistrement…';
       try {
         const replace = $('#importMode').value === 'replace';
-        window.lastPersistedCourseCount=null;
+        window.lastPersistedCourseCount=null;window.lastSkippedDuplicateCount=0;
         if (replace && !window.confirm('Remplacer les cours des semaines présentes dans les fichiers importés ? Les autres semaines seront conservées.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
         await persistSharedCourses(list, { replace });
         const savedCount=Number.isFinite(window.lastPersistedCourseCount)?window.lastPersistedCourseCount:list.length;
         const firstDate=list.map(c=>c.course_date).filter(Boolean).sort()[0];
         if(firstDate){selectedDate=new Date(firstDate+'T12:00:00');activeDate=selectedDate;render()}
         closeModal();
-        toast(replace ? `Planning remplacé · ${savedCount} cours enregistrés` : `${savedCount} cours ajoutés au planning`);
+        const skipped=Number(window.lastSkippedDuplicateCount||0);toast((replace ? `Planning remplacé · ${savedCount} cours enregistrés` : `${savedCount} cours ajoutés au planning`)+(skipped?` · ${skipped} doublon(s) ignoré(s)`:''));
       } catch (error) {
         button.disabled = false;
         button.textContent = 'Réessayer l’enregistrement';
