@@ -21,3 +21,16 @@
 @media(max-width:680px){.cloud-password{font-size:8px;padding:0 6px}}
 
 .director-account-create{margin:14px 0;padding:12px;border:1px solid #e8ece8;border-radius:7px}.director-account-create summary{font-size:11px;font-weight:600;color:#33765a;cursor:pointer}.director-account-create[open] summary{margin-bottom:10px}
+.presence-summary,.presence-card-head,.presence-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.presence-summary{margin:1rem 0}
+.presence-summary span,.presence-card-head span{border-radius:999px;padding:.3rem .7rem;font-size:.8rem;font-weight:700}
+.presence-pending{background:#fff1cf;color:#77500c}
+.presence-present{background:#dcf4e5;color:#17623c}
+.presence-absent{background:#ffe1df;color:#943c36}
+.presence-cards{display:grid;gap:.75rem;margin-top:.75rem}
+.presence-card{border:1px solid #dce5e1;border-radius:14px;padding:1rem;background:#fff}
+.presence-card-head{justify-content:space-between}
+.presence-details{line-height:1.6;color:#47564f;margin-top:.5rem}
+.presence-note{color:#17623c;font-size:.85rem;margin:.4rem 0}
+.presence-actions{margin-top:.7rem}
+@media(max-width:600px){.presence-actions .button{flex:1}.presence-card{padding:.8rem}}

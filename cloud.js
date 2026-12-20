@@ -3,6 +3,8 @@
 (() => {
   if (!remoteMode) return;
   let presenceTimer = null;
+  let roomPresenceTimer = null;
+  let roomPresenceLoading = false;
   let loadSharedPromise = null;
   let presenceNeedsAssignment = 0;
   let presenceSummary = {total:0,eligible:0,missing:0};
@@ -106,6 +108,8 @@
 
   function showLogin(message = '', retrySession = null) {
     if (presenceTimer) clearInterval(presenceTimer);
+    if (roomPresenceTimer) clearInterval(roomPresenceTimer);
+    coursePresenceStatuses.clear();
     currentProfile = null;
     shell.style.display = 'none';
     logout.hidden = true;
@@ -438,6 +442,24 @@
     };
   }
   function todayLocalDate(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()),part=type=>parts.find(item=>item.type===type)?.value;return `${part('year')}-${part('month')}-${part('day')}`}
+  async function refreshRoomPresence(){
+    if(!currentProfile||roomPresenceLoading)return;
+    roomPresenceLoading=true;
+    try{
+      const next=new Map();
+      for(let offset=0;;offset+=500){
+        const {data,error}=await supabaseClient.from('presence_confirmations')
+          .select('id,course_id,session_date,status').eq('status','absent')
+          .order('id').range(offset,offset+499);
+        if(error)throw error;
+        for(const row of data||[])next.set(coursePresenceKey(row.course_id,row.session_date),'absent');
+        if(!data||data.length<500)break;
+      }
+      const changed=next.size!==coursePresenceStatuses.size||[...next.keys()].some(id=>!coursePresenceStatuses.has(id));
+      coursePresenceStatuses=next;
+      if(changed)render();
+    }finally{roomPresenceLoading=false}
+  }
   async function requestUpcomingPresence(date=todayLocalDate()){
     if(currentProfile?.role!=='chef_travaux')throw new Error('Action réservée au chef des travaux.');
     const requests=presenceRequestsForDate(date);
@@ -497,13 +519,35 @@
         }finally{if(document.body.contains(button)){button.disabled=false;button.textContent='Envoyer / actualiser les demandes de présence'}}
       };
     }
-    let presenceQuery=supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur)');
+    let presenceQuery=supabaseClient.from('presence_confirmations').select('id,course_id,teacher_id,status,session_date,courses(jour,debut,fin,salle,cours,formateur,filiere)');
     presenceQuery=manager?presenceQuery.eq('session_date',date):presenceQuery.gte('session_date',date).eq('teacher_id',currentProfile.teacher_id);
     const {data,error}=await presenceQuery.order('session_date').order('id');
     if(error){$('#presenceList').innerHTML='<div class="error-list">Impossible de charger les confirmations : '+escapeHtml(error.message||'erreur Supabase')+'.</div>';return}
     const list=data||[],ids=[...new Set(list.map(item=>item.teacher_id))];let names=new Map();if(manager&&ids.length){const {data:rows}=await supabaseClient.from('teachers').select('id,full_name').in('id',ids);names=new Map((rows||[]).map(item=>[item.id,item.full_name]))}
-    $('#presenceList').innerHTML=list.length?`<div class="user-admin-list">${list.map(item=>{const course=item.courses||{};return `<div class="user-admin-row"><span><strong>${escapeHtml(manager?(names.get(item.teacher_id)||course.formateur):`${course.debut} · ${course.cours}`)}</strong><small>${escapeHtml(course.salle||'')} · ${course.debut||''}–${course.fin||''} · ${item.status==='pending'?'En attente':item.status==='present'?'Présence confirmée':'Absent'}</small></span>${!manager&&item.status==='pending'?`<button class="button button-primary" data-presence="present" data-id="${item.id}">Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="${item.id}">Absent(e)</button>`:''}</div>`}).join('')}</div>`:'<p class="modal-sub">Aucune demande en attente. Le chef des travaux peut utiliser « Envoyer / actualiser les demandes » pour créer les demandes des cours à venir.</p>';
-    if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{const {error:updateError}=await supabaseClient.from('presence_confirmations').update({status:button.dataset.presence,answered_at:new Date().toISOString()}).eq('id',button.dataset.id);if(updateError)return toast('Réponse non enregistrée. Réessayez.');await openPresence(false);toast('Votre réponse a été transmise au chef des travaux')});
+    list.sort((a,b)=>String(a.session_date).localeCompare(String(b.session_date))||String(a.courses?.debut||'').localeCompare(String(b.courses?.debut||'')));
+    const counts={pending:0,present:0,absent:0};for(const item of list)if(item.status in counts)counts[item.status]++;
+    const labels={pending:'En attente',present:'Présence confirmée',absent:'Absent(e)'};
+    const summary='<div class="presence-summary"><span class="presence-pending">'+counts.pending+' en attente</span><span class="presence-present">'+counts.present+' présent(s)</span><span class="presence-absent">'+counts.absent+' absent(s)</span></div>';
+    const cards=list.map(item=>{
+      const course=item.courses||{},name=names.get(item.teacher_id)||course.formateur||'Formateur',status=labels[item.status]||'Statut inconnu';
+      return '<article class="presence-card"><div class="presence-card-head"><strong>'+escapeHtml(name)+'</strong><span class="presence-'+(['pending','present','absent'].includes(item.status)?item.status:'pending')+'">'+escapeHtml(status)+'</span></div>'+
+        '<div class="presence-details">'+escapeHtml(item.session_date||'')+' · '+escapeHtml(course.debut||'')+'–'+escapeHtml(course.fin||'')+'<br>'+
+        escapeHtml(course.cours||'Cours à préciser')+' · '+escapeHtml(course.filiere||'Classe à préciser')+'<br>Salle : '+escapeHtml(course.salle||'À préciser')+'</div>'+
+        (item.status==='absent'?'<p class="presence-note">Salle libérée pour cette séance.</p>':'')+
+        (!manager?'<div class="presence-actions"><button class="button button-primary" data-presence="present" data-id="'+item.id+'" '+(item.status==='present'?'disabled':'')+'>Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="'+item.id+'" '+(item.status==='absent'?'disabled':'')+'>Absent(e)</button></div>':'')+'</article>';
+    }).join('');
+    $('#presenceList').innerHTML=list.length?summary+'<div class="presence-cards">'+cards+'</div>':'<p class="modal-sub">Aucune demande pour cette journée.</p>';
+    if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{
+      const id=button.dataset.id,status=button.dataset.presence;button.disabled=true;
+      try{
+        const {data,error}=await supabaseClient.from('presence_confirmations').update({status,answered_at:new Date().toISOString()}).eq('id',id).select('id,course_id,session_date,status');
+        if(error)throw error;if(!data?.length)throw Error('Réponse non enregistrée.');
+        const saved=data[0],key=coursePresenceKey(saved.course_id,saved.session_date);
+        if(status==='absent')coursePresenceStatuses.set(key,'absent');else coursePresenceStatuses.delete(key);
+        render();await openPresence(false);toast('Votre réponse a été transmise au chef des travaux.');
+        void refreshRoomPresence().catch(error=>console.warn('État des salles non actualisé',error));
+      }catch(error){button.disabled=false;toast(error.message||'Réponse non enregistrée. Réessayez.');}
+    });
   }
   $('#manageResources').addEventListener('click',manageResources);
   $('#presenceRequests').addEventListener('click',()=>openPresence(true));
@@ -539,13 +583,30 @@
     if (currentProfile?.role === 'direction') container.querySelectorAll('[data-print-delete]').forEach(button => button.remove());
     container.querySelectorAll('[data-print-complete]').forEach(button=>button.onclick=async()=>{
       if(currentProfile?.role!=='chef_travaux')return;
-      button.disabled=true;
-      const {data,error}=await supabaseClient.from('print_submissions')
-        .update({printed_at:new Date().toISOString()}).eq('id',button.dataset.printComplete)
-        .select('id,printed_at').single();
-      if(error||!data){button.disabled=false;return toast('Confirmation impossible. Vérifiez la migration print-completion.sql.');}
-      toast('Document marqué comme imprimé. Le formateur sera averti.');
-      await loadPrintFiles(container,true);
+      const id=button.dataset.printComplete,file=list.find(item=>String(item.id)===String(id));
+      const row=button.closest('.user-admin-row');
+      let message=row.querySelector('[data-print-result]');
+      if(!message){message=document.createElement('small');message.dataset.printResult='';row.append(message);}
+      button.disabled=true;button.textContent='Enregistrement…';message.textContent='';
+      try{
+        const {data,error}=await supabaseClient.from('print_submissions')
+          .update({printed_at:new Date().toISOString()}).eq('id',id).select('id,printed_at');
+        if(error)throw error;
+        let saved=data?.[0];
+        if(!saved?.printed_at){
+          const check=await supabaseClient.from('print_submissions').select('id,printed_at').eq('id',id).maybeSingle();
+          if(check.error)throw check.error;
+          saved=check.data;
+        }
+        if(!saved?.printed_at)throw Error('La confirmation n’a pas été enregistrée.');
+        if(file)file.printed_at=saved.printed_at;
+        button.textContent='Imprimé ✓';
+        message.textContent='Imprimé · formateur averti dans son espace';
+        toast('Document marqué comme imprimé.');
+      }catch(error){
+        button.disabled=false;button.textContent='Marquer comme imprimé';
+        message.textContent='Confirmation impossible : '+(error.message||'réessayez.');
+      }
     });
     container.querySelectorAll('[data-print-now]').forEach(button => button.onclick = async () => {
       const file=list.find(item=>item.id===button.dataset.printNow),printWindow=window.open('about:blank','_blank');
@@ -984,6 +1045,9 @@
       gate.style.display = 'none';
       shell.style.display = '';
       render();
+      void refreshRoomPresence().catch(error=>console.warn('État des salles non actualisé',error));
+      if(roomPresenceTimer)clearInterval(roomPresenceTimer);
+      roomPresenceTimer=setInterval(()=>void refreshRoomPresence().catch(error=>console.warn('État des salles non actualisé',error)),15000);
       void withTimeout(cleanupExpiredPrintFiles(), 'Nettoyage du dépôt', 10000).catch(error => console.warn('Nettoyage hebdomadaire différé', error));
       if(presenceTimer)clearInterval(presenceTimer);
       void withTimeout(refreshPresenceAlerts(), 'Actualisation des présences', 10000).catch(error => console.warn(error));
