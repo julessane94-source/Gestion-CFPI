@@ -1083,6 +1083,7 @@
   async function persistSharedCourses(items, { replace = false } = {}) {
     if(!window.courseDatesAvailable)throw Error('Appliquez la migration supabase/course-dates.sql avant d’enregistrer un planning daté.');
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
+    if(items.some(item=>!String(item.formateur||'').trim()))throw Error('Import bloqué : chaque cours doit être associé à un formateur. Complétez toutes les cases Formateur dans l’aperçu.');
     items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
     const knownRooms = [...rooms];
     items = items.map(item => {
@@ -1102,6 +1103,8 @@
     // Planning imports may mention retired teachers; only insert unknown names.
     // Never set active=true on a conflict, or an archived teacher reappears.
     if(teacherNames.length){const {error}=await supabaseClient.from('teachers').upsert(teacherNames.map(full_name=>({full_name,active:true})),{onConflict:'full_name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('teachers').select('id,full_name,user_id,active').order('full_name');teachers=(data||[]).filter(teacher=>!isPlanningSubjectLabel(teacher.full_name))}
+    const unassigned=items.filter(item=>!matchingPlanningTeacher(item.formateur,teachers)?.id);
+    if(unassigned.length)throw Error(unassigned.length+' cours ont un formateur non associé au répertoire. Vérifiez les noms ou ajoutez les formateurs avant l’import.');
     if(classNames.length){const {error}=await supabaseClient.from('classes').upsert(classNames.map(name=>({name,active:true})),{onConflict:'name',ignoreDuplicates:true});if(error)throw error;const {data}=await supabaseClient.from('classes').select('id,name,active').order('name');classes=uniquePlanningClasses(data||[])}
     const newRooms = [...new Set(items.map(item => item.salle))]
       .filter(name => roomKey(name)!==roomKey('À préciser')&&!rooms.some(room => roomKey(room.name) === roomKey(name)))
