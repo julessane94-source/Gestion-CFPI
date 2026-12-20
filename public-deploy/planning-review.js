@@ -535,7 +535,7 @@ function planningSameExactCourse(a,b){
 }
 function planningDuplicateGroups(list){
   const groups=new Map();
-  for(const course of list){
+  for(const course of list.filter(item=>item.active!==false)){
     const signature=planningExactCourseKey(course);
     if(!signature)continue;
     if(!groups.has(signature))groups.set(signature,[]);
@@ -544,7 +544,7 @@ function planningDuplicateGroups(list){
   return [...groups.values()].filter(group=>group.length>1);
 }
 function planningDeduplicateCourses(list,existing=[]){
-  const seen=new Set(existing.map(planningExactCourseKey).filter(Boolean)),items=[];
+  const seen=new Set(existing.filter(course=>course.active!==false).map(planningExactCourseKey).filter(Boolean)),items=[];
   let skipped=0;
   for(const course of list){
     const signature=planningExactCourseKey(course);
@@ -558,6 +558,7 @@ function planningIsExactDuplicatePair(pair){
   return planningSameExactCourse(pair.a,pair.b);
 }
 function planningIsCurrentOrFutureCourse(course){
+  if(course.active===false)return false;
   const date=String(course.course_date||'').slice(0,10);
   if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return true;
   const now=new Date();
