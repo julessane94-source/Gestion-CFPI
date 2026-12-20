@@ -84,16 +84,11 @@ function planningCoveredSlots(times,from,to){
 }
 function planningCourseSlotGroups(slots){
   const groups=[];
-  for(let i=0;i<slots.length;i++){
-    const a=slots[i],b=slots[i+1];
-    if(b){
-      const first=toMin(a.end)-toMin(a.start),second=toMin(b.end)-toMin(b.start);
-      const gap=toMin(b.start)-toMin(a.end),duration=first+second;
-      if(gap>=0&&gap<=30&&(duration===120||duration===240)){
-        groups.push({start:a.start,end:b.end});i++;continue;
-      }
-    }
-    groups.push({start:a.start,end:a.end});
+  for(const slot of slots){
+    const previous=groups.at(-1);
+    const gap=previous?toMin(slot.start)-toMin(previous.end):Infinity;
+    if(previous&&gap>=0&&gap<=30)previous.end=slot.end;
+    else groups.push({start:slot.start,end:slot.end});
   }
   return groups;
 }
@@ -233,7 +228,7 @@ function parseDocxTimetables(html){const doc=new DOMParser().parseFromString(htm
         if(!covered.length)continue;
         const parsed=parseCell(cell);
         if(!parsed)continue;
-        for(const slot of planningCoveredSlots(covered,from,to)){
+        for(const slot of planningCourseSlotGroups(planningCoveredSlots(covered,from,to))){
           out.push({jour:day,debut:slot.start,fin:slot.end,salle:parsed.salle,cours:parsed.cours,
             formateur:parsed.formateur,filiere:currentClass,type:/atelier|labo/i.test(parsed.salle)?'Pratique':'Cours'});
         }

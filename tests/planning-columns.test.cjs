@@ -10,6 +10,12 @@ vm.runInContext(
   context
 );
 const run=expression=>vm.runInContext(expression,context);
+test('les horaires du document ELEC restent lisibles après midi',()=>{
+  assert.equal(run("planningTimeRanges('15h16h')[0].end"),'16:00');
+  assert.equal(run("planningTimeRanges('14h15mn-15h')[0].start"),'14:15');
+  assert.equal(run("JSON.stringify(planningCourseSlotGroups([{start:'12:00',end:'13:00'},{start:'13:00',end:'14:00'}]))"),'[{"start":"12:00","end":"14:00"}]');
+  assert.equal(run("JSON.stringify(planningCourseSlotGroups([{start:'12:00',end:'13:00'},{start:'13:00',end:'14:00'},{start:'14:15',end:'15:00'},{start:'15:00',end:'16:00'}]))"),'[{"start":"12:00","end":"16:00"}]');
+});
 test('une séparation verticale fusionnée ne décale pas les cours Word',()=>{
   const result=run("(()=>{"+
     "const c=(name,colSpan=1,rowSpan=1)=>({name,colSpan,rowSpan});"+
