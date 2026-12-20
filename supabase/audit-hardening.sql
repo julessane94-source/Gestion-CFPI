@@ -99,9 +99,9 @@ BEGIN
        OR x.fin !~ '^([01]?[0-9]|2[0-3]):[0-5][0-9]$'
        OR x.fin::time <= x.debut::time
        OR x.course_date IS NULL
-       OR pg_catalog.nullif(pg_catalog.btrim(x.salle), '') IS NULL
-       OR pg_catalog.nullif(pg_catalog.btrim(x.cours), '') IS NULL
-       OR pg_catalog.nullif(pg_catalog.btrim(x.formateur), '') IS NULL
+       OR NULLIF(pg_catalog.btrim(x.salle), '') IS NULL
+       OR NULLIF(pg_catalog.btrim(x.cours), '') IS NULL
+       OR NULLIF(pg_catalog.btrim(x.formateur), '') IS NULL
        OR x.teacher_id IS NULL
   ) THEN
     RAISE check_violation USING MESSAGE = 'Un cours contient une date, un horaire, une salle, un intitulé ou un formateur invalide.';
@@ -131,7 +131,7 @@ BEGIN
   END IF;
 
   FOR v_file_name IN
-    SELECT DISTINCT COALESCE(pg_catalog.nullif(pg_catalog.btrim(e.value->>'upload_file_name'), ''), '')
+    SELECT DISTINCT COALESCE(NULLIF(pg_catalog.btrim(e.value->>'upload_file_name'), ''), '')
     FROM pg_catalog.jsonb_array_elements(p_courses) AS e(value)
     ORDER BY 1
   LOOP
@@ -166,7 +166,7 @@ BEGIN
         formateur text, course_date date, teacher_id uuid,
         filiere text, type text, upload_file_name text
       )
-      WHERE COALESCE(pg_catalog.nullif(pg_catalog.btrim(x.upload_file_name), ''), '') = v_file_name
+      WHERE COALESCE(NULLIF(pg_catalog.btrim(x.upload_file_name), ''), '') = v_file_name
       ORDER BY
         x.course_date, x.jour, x.debut, x.fin,
         public.room_identity(x.salle),
