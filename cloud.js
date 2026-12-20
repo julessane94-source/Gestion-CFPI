@@ -994,7 +994,7 @@
     window.courseDatesAvailable=includeDates;
     for(let offset=0;;offset+=500){
       const page=await supabaseClient.from('courses')
-        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id'+(includeDates?',course_date':'')+(includeReviews?',conflict_reviews':''))
+        .select('id,jour,debut,fin,salle,cours,formateur,filiere,type,upload_id,teacher_id,active'+(includeDates?',course_date':'')+(includeReviews?',conflict_reviews':''))
         .order('id').range(offset,offset+499);
       if(page.error&&['42703','PGRST204'].includes(page.error.code)){
         if(includeDates&&String(page.error.message).includes('course_date'))return loadAllPlanningCourses(includeReviews,false);
@@ -1156,7 +1156,7 @@
       try {
         const replace = $('#importMode').value === 'replace';
         window.lastPersistedCourseCount=null;window.lastSkippedDuplicateCount=0;
-        if (replace && !window.confirm('Remplacer les cours des semaines présentes dans les fichiers importés ? Les autres semaines seront conservées.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
+        if (replace && !window.confirm('Activer ce nouveau planning et archiver les anciens cours ? Leur historique et les confirmations de présence seront conservés.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
         await persistSharedCourses(list, { replace });
         const savedCount=Number.isFinite(window.lastPersistedCourseCount)?window.lastPersistedCourseCount:list.length;
         const firstDate=list.map(c=>c.course_date).filter(Boolean).sort()[0];
