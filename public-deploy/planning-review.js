@@ -521,7 +521,7 @@ function planningExactCourseKey(course){
   const date=course.course_date||(!remoteMode?'local:'+canonicalDay(String(course.jour||'')):null);
   if(!date)return null;
   return JSON.stringify([date,normalizeTime(course.debut),normalizeTime(course.fin),roomKey(course.salle),
-    planningTeacherKey(course.formateur),planningConflictValueKey(course.cours),
+    planningTeacherTitle(course.formateur),planningTeacherKey(course.formateur),planningConflictValueKey(course.cours),
     planningClassKey(course.filiere),planningConflictValueKey(course.type||'Cours')]);
 }
 function planningSameExactCourse(a,b){
@@ -552,7 +552,24 @@ function planningDeduplicateCourses(list,existing=[]){
 function planningIsExactDuplicatePair(pair){
   return planningSameExactCourse(pair.a,pair.b);
 }
-const rawPlanningConflicts=conflicts;
+const rawPlanningConflicts=list=>{
+  const found=[];
+  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
+    const a=list[i],b=list[j];
+    const dateA=a.course_date||(!remoteMode?'local:'+canonicalDay(String(a.jour||'')):null);
+    const dateB=b.course_date||(!remoteMode?'local:'+canonicalDay(String(b.jour||'')):null);
+    if(!dateA||dateA!==dateB)continue;
+    if(planningIsExactDuplicatePair({a,b}))continue;
+    const startA=normalizeTime(a.debut),endA=normalizeTime(a.fin),startB=normalizeTime(b.debut),endB=normalizeTime(b.fin);
+    if(!startA||!endA||!startB||!endB||toMin(startA)>=toMin(endB)||toMin(startB)>=toMin(endA))continue;
+    const unknown=value=>!value||planningConflictValueKey(value)==='a preciser';
+    const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
+    const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
+    const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&compatiblePlanningTeachers(a.formateur,b.formateur)&&!unknown(a.formateur));
+    if(sameRoom||sameTeacher)found.push({a,b,sameRoom,sameTeacher});
+  }
+  return found;
+};
 const originalVisiblePlanningCourses=coursesVisibleForCurrentUser;
 coursesVisibleForCurrentUser=()=>planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate);
 // Aucun cours n'est exclu selon son intitulé : tous les conflits réels restent visibles.
