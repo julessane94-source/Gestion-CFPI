@@ -536,7 +536,7 @@ function planningSameExactCourse(a,b){
 function planningDuplicateGroups(list){
   const groups=new Map();
   for(const course of list.filter(item=>item.active!==false)){
-    const signature=planningExactCourseKey(course);
+    const signature=planningSharedCourseKey(course);
     if(!signature)continue;
     if(!groups.has(signature))groups.set(signature,[]);
     groups.get(signature).push(course);
@@ -554,8 +554,27 @@ function planningDeduplicateCourses(list,existing=[]){
   }
   return {items,skipped};
 }
+function planningSharedCourseKey(course){
+  const date=course.course_date||(!remoteMode?'local:'+canonicalDay(String(course.jour||'')):null);
+  const start=normalizeTime(course.debut),end=normalizeTime(course.fin);
+  const teacher=planningTeacherKey(course.formateur),module=planningConflictValueKey(course.cours);
+  if(!date||!start||!end||!teacher||!module)return null;
+  return JSON.stringify([date,start,end,teacher,module,planningConflictValueKey(course.type||'Cours')]);
+}
 function planningIsExactDuplicatePair(pair){
-  return planningSameExactCourse(pair.a,pair.b);
+  const first=planningSharedCourseKey(pair.a);
+  return Boolean(first&&first===planningSharedCourseKey(pair.b));
+}
+function planningVisibleUniqueCourses(list){
+  const seen=new Set(),result=[];
+  for(const course of list){
+    if(course.active===false)continue;
+    const key=planningSharedCourseKey(course);
+    if(key&&seen.has(key))continue;
+    if(key)seen.add(key);
+    result.push(course);
+  }
+  return result;
 }
 function planningIsCurrentOrFutureCourse(course){
   if(course.active===false)return false;
@@ -592,7 +611,9 @@ const rawPlanningConflicts=list=>{
     const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
     const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
     const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&compatiblePlanningTeachers(a.formateur,b.formateur)&&!unknown(a.formateur));
-    if(planningIsMutualizedClassPair(a,b,sameTeacher))continue;
+    // Même formateur + même module + mêmes horaires = un seul cours mutualisé.
+    if(planningIsExactDuplicatePair({a,b}))continue;
+    // Une salle ne peut accueillir qu'un seul cours à la fois.
     if(sameRoom||sameTeacher)found.push({a,b,sameRoom,sameTeacher});
   }
   return found;
