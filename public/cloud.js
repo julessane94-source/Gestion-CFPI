@@ -1141,18 +1141,8 @@
 
   const localPreview = renderPreview;
   renderPreview = list => {
-    const weekInput=$('#importWeek');
-    if(remoteMode&&weekInput?.value){
-      const monday=planningMonday(weekInput.value);
-      list.forEach(item=>{item.course_date=planningDateForDay(monday,item.jour);});
-    }
     localPreview(list);
     const button = $('#confirmImport');
-    const needsWeek=remoteMode&&list.some(item=>!item.course_date);
-    if(needsWeek){
-      button.disabled=true;
-      $('#importResult').insertAdjacentHTML('afterbegin','<div class="error-list">Sélectionnez le lundi de la semaine à importer avant de pouvoir enregistrer les cours.</div>');
-    }
     const replacingPreview=$('#importMode')?.value==='replace';
     const duplicatePreview=planningDeduplicateCourses(list,replacingPreview?[]:courses);
     if(duplicatePreview.skipped){
