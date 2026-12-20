@@ -541,8 +541,12 @@ function conflictReviewStatus(pair){
   if(owner.id!=null&&other.id!=null)return owner.conflict_reviews?.[String(other.id)]||'pending';
   return localConflictReviews()[key]||'pending';
 }
+function samePlanningOccurrence(pair){
+  const a=pair.a.course_date||null,b=pair.b.course_date||null;
+  return a===b;
+}
 conflicts=(list=courses)=>rawPlanningConflicts(list===courses?planningCoursesForWeek(list):list)
-  .filter(pair=>(!pair.a.course_date||!pair.b.course_date||pair.a.course_date===pair.b.course_date)&&!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
+  .filter(pair=>samePlanningOccurrence(pair)&&!excludedPlanningConflict(pair)&&conflictReviewStatus(pair)==='pending');
 async function setConflictReview(pair,decision){
   const {owner,other,key}=conflictReviewPair(pair);
   if(window.savePlanningConflictDecision){
@@ -556,7 +560,7 @@ async function setConflictReview(pair,decision){
 }
 showConflicts=(requestedDay)=>{
   const day=weekdays.includes(requestedDay)||requestedDay==='all'?requestedDay:dayName(selectedDate);
-  const weekPairs=rawPlanningConflicts(planningCoursesForWeek(courses)).filter(pair=>!excludedPlanningConflict(pair));
+  const weekPairs=rawPlanningConflicts(planningCoursesForWeek(courses)).filter(pair=>samePlanningOccurrence(pair)&&!excludedPlanningConflict(pair));
   const pairs=weekPairs.filter(pair=>day==='all'||pair.a.jour===day);
   const active=pairs.filter(pair=>conflictReviewStatus(pair)==='pending');
   const reviewed=pairs.filter(pair=>conflictReviewStatus(pair)!=='pending');
@@ -573,7 +577,7 @@ showConflicts=(requestedDay)=>{
       '</select></label>':'')+'</div>';
   };
   openModal('<div class="modal-head"><div><h3>Chevauchements par jour</h3><p class="modal-sub">'+active.length+
-    ' chevauchement(s) à régler. EPS et Informatique sont exclus du calcul.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
+    ' chevauchement(s) à régler. Les cours de dates différentes ne sont jamais comparés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
     '<label class="filter-wrap">Jour <select id="conflictDayFilter">'+
     [...weekdays,'all'].map(value=>{
       const count=weekPairs.filter(pair=>(value==='all'||pair.a.jour===value)&&conflictReviewStatus(pair)==='pending').length;
