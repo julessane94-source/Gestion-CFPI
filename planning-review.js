@@ -331,6 +331,9 @@ readFile=async files=>{
 const renderBasicPreview=renderPreview;
 renderPreview=list=>{
   for(const course of list){
+    const start=normalizeTime(course.debut),end=normalizeTime(course.fin);
+    if(start==='10:00'&&end==='12:00'){course.debut='10:30';course.fin='12:30';}
+    else if(start==='14:30'&&end==='16:00'){course.debut='14:30';course.fin='16:30';}
     course.course_date=planningDateForDay(course._sourceCourseDate?planningMonday(course._sourceCourseDate):planningSourceWeeks.get(course.upload_file_name||''),course.jour);
     delete course._planningDateText;
   }
