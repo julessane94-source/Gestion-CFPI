@@ -142,6 +142,7 @@
 
   function setRoleView() {
     const isManager = currentProfile.role === 'chef_travaux';
+    document.body.classList.toggle('cfpi-manager-view', isManager);
     const isDirector = currentProfile.role === 'direction';
     const canOversee = isManager || isDirector;
     $('#sampleBtn').hidden = !isManager;
