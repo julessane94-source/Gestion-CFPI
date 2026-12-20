@@ -534,7 +534,7 @@
         '<div class="presence-details">'+escapeHtml(item.session_date||'')+' · '+escapeHtml(course.debut||'')+'–'+escapeHtml(course.fin||'')+'<br>'+
         escapeHtml(course.cours||'Cours à préciser')+' · '+escapeHtml(course.filiere||'Classe à préciser')+'<br>Salle : '+escapeHtml(course.salle||'À préciser')+'</div>'+
         (item.status==='absent'?'<p class="presence-note">Salle libérée pour cette séance.</p>':'')+
-        (!manager?'<div class="presence-actions"><button class="button button-primary" data-presence="present" data-id="'+item.id+'" '+(item.status==='present'?'disabled':'')+'>Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="'+item.id+'" '+(item.status==='absent'?'disabled':'')+'>Absent(e)</button></div>':'')+'</article>';
+        (!manager?'<div class="presence-actions"><button class="button button-primary" data-presence="present" data-id="'+item.id+'" '+(item.status!=='pending'?'disabled':'')+'>Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="'+item.id+'" '+(item.status!=='pending'?'disabled':'')+'>Absent(e)</button></div>':'')+'</article>';
     }).join('');
     $('#presenceList').innerHTML=list.length?summary+'<div class="presence-cards">'+cards+'</div>':'<p class="modal-sub">Aucune demande pour cette journée.</p>';
     if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{
