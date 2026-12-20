@@ -142,8 +142,8 @@ function planningNormalizeImportedSlots(rows){
       ?planningCanonicalSlot(row.debut,row.fin):null;
     const course=slot?{...row,debut:slot[0],fin:slot[1]}:row;
     const signature=JSON.stringify([course.upload_file_name,course._sourceCourseDate,course.course_date,course.jour,course.debut,course.fin,
-      norm(course.filiere),norm(course.cours),norm(course.formateur),norm(course.salle)]);
-    if(!seen.has(signature)){seen.set(signature,course);out.push(course)}
+      norm(course.filiere),norm(course.cours),norm(course.formateur),norm(course.salle),norm(course.type||'Cours')]);
+    if(!seen.has(signature)){seen.set(signature,course);out.push(course)}else planningImportDuplicateCount++;
   }
   return out;
 }

@@ -1094,6 +1094,10 @@
       if (roomKey(salle) !== roomKey('À préciser') && !knownRooms.some(room => roomKey(room.name) === roomKey(salle))) knownRooms.push({ name: salle });
       return { ...item, salle };
     });
+    const deduplicated=planningDeduplicateCourses(items,replace?[]:courses);
+    items=deduplicated.items;
+    window.lastSkippedDuplicateCount=Number(planningImportDuplicateCount||0)+deduplicated.skipped;
+    if(!items.length){window.lastPersistedCourseCount=0;return;}
     const knownTeachers=[...teachers];
     const teacherNames=[];
     for(const item of items){
@@ -1123,11 +1127,13 @@
       filiere:item.filiere||'',type:item.type||'Cours',
       upload_file_name:item.upload_file_name||''
     }));
+    const requestedCount=items.length;
     const {data:insertedCount,error:persistError}=await supabaseClient.rpc('persist_planning_courses',{
       p_courses:payload,p_replace:replace
     });
     if(persistError)throw persistError;
     window.lastPersistedCourseCount=Number(insertedCount||0);
+    window.lastSkippedDuplicateCount=Number(window.lastSkippedDuplicateCount||0)+Math.max(0,requestedCount-Number(insertedCount||0));
     await window.refreshPlanningForConflicts();
     if(newRooms.length)rooms=[...rooms,...newRooms];
     render();
@@ -1137,20 +1143,26 @@
   renderPreview = list => {
     localPreview(list);
     const button = $('#confirmImport');
+    const replacingPreview=$('#importMode')?.value==='replace';
+    const normalizedPreview=resolvePlanningTeacherNames(list.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
+    const duplicatePreview=planningDeduplicateCourses(normalizedPreview,replacingPreview?[]:courses);
+    if(duplicatePreview.skipped){
+      $('#importResult').insertAdjacentHTML('afterbegin',`<div class="modal-note"><strong>${duplicatePreview.skipped} doublon(s) déjà présents ou répétés entre fichiers.</strong> Ils seront ignorés à l’enregistrement. Aucun cours déjà présent ni aucune confirmation de présence ne sera supprimé.</div>`);
+    }
     button.onclick = async () => {
       if (button.disabled) return;
       button.disabled = true;
       button.textContent = 'Enregistrement…';
       try {
         const replace = $('#importMode').value === 'replace';
-        window.lastPersistedCourseCount=null;
+        window.lastPersistedCourseCount=null;window.lastSkippedDuplicateCount=0;
         if (replace && !window.confirm('Remplacer les cours des semaines présentes dans les fichiers importés ? Les autres semaines seront conservées.')) { button.disabled = false; button.textContent = 'Enregistrer le planning'; return; }
         await persistSharedCourses(list, { replace });
         const savedCount=Number.isFinite(window.lastPersistedCourseCount)?window.lastPersistedCourseCount:list.length;
         const firstDate=list.map(c=>c.course_date).filter(Boolean).sort()[0];
         if(firstDate){selectedDate=new Date(firstDate+'T12:00:00');activeDate=selectedDate;render()}
         closeModal();
-        toast(replace ? `Planning remplacé · ${savedCount} cours enregistrés` : `${savedCount} cours ajoutés au planning`);
+        const skipped=Number(window.lastSkippedDuplicateCount||0);toast((replace ? `Planning remplacé · ${savedCount} cours enregistrés` : `${savedCount} cours ajoutés au planning`)+(skipped?` · ${skipped} doublon(s) ignoré(s)`:''));
       } catch (error) {
         button.disabled = false;
         button.textContent = 'Réessayer l’enregistrement';
