@@ -76,3 +76,56 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea{ac
 @media(max-width:760px){.sidebar{width:100%;height:auto;position:sticky;inset:0 0 auto;z-index:20;padding:10px 12px;display:flex;flex-direction:row;align-items:center;gap:7px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--cfpi-border);box-shadow:0 5px 18px #173d2a0b}.brand{padding:0 8px 0 0;flex:none;gap:7px}.brand-logo{width:34px;height:34px;border-radius:10px}.brand strong{font-size:13px}.brand small{font-size:7px}.side-label,.sidebar-bottom{display:none}.sidebar .nav,.sidebar .nav.active{width:auto;min-width:max-content;height:36px;min-height:36px;margin:0;padding:0 10px;border-radius:9px;font-size:10px!important;white-space:nowrap}.sidebar .nav-icon{font-size:14px;width:auto}.main{margin-left:0;min-width:0}.topbar{height:54px;padding:0 16px}.content{padding:20px 14px 24px}.heading-row{gap:14px;margin-bottom:18px}h1{font-size:25px}.heading-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:8px}.heading-actions .button{justify-content:center;padding:0 8px;font-size:10px}.heading-actions .button-primary{grid-column:1/-1}.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:14px}.stat-card{padding:13px 12px;border-radius:12px}.stat-top{font-size:7px;letter-spacing:.45px}.stat-value{gap:5px;flex-wrap:wrap;margin:9px 0 7px}.stat-value strong{font-size:24px}.stat-value small{font-size:8px}.stat-bottom{gap:4px;white-space:normal;flex-wrap:wrap}.schedule-card{border-radius:13px}.schedule-head{padding:16px 14px 13px}.schedule-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.search-box{grid-column:1/-1;width:100%}.select-wrap,.filter-wrap,.date-switch{width:100%;justify-content:space-between}.filter-wrap select{max-width:calc(100% - 36px)}.week-strip{padding:12px 10px 0;gap:3px}.day-button{height:47px}.legend{padding:12px 13px;gap:10px;flex-wrap:wrap}.table-scroll{margin:0}.schedule-grid th:first-child{width:105px;padding-left:10px}.schedule-grid td{padding:5px 3px}.modal-backdrop{padding:8px;align-items:flex-end}.modal{max-height:92vh;width:100%;padding:18px 14px;border-radius:17px 17px 10px 10px}.modal-head{top:-18px}.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}.modal-actions{position:sticky;bottom:-18px;padding:12px 0 4px;background:#fff}.modal-actions .button{flex:1;justify-content:center}.directory-grid{grid-template-columns:1fr}.presence-card{padding:12px}.footer-note{font-size:9px}}
 @media(max-width:390px){.sidebar .nav,.sidebar .nav.active{padding-inline:8px;font-size:9px!important}.top-actions{gap:5px}.today-label{font-size:8px}.heading-actions{grid-template-columns:1fr}.heading-actions .button-primary{grid-column:auto}.stat-card{padding:11px 10px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* CFPI · garde-fous anti-débordement et affichage des plannings */
+*,*::before,*::after{box-sizing:border-box}
+html,body{width:100%;max-width:100%;overflow-x:hidden}
+body{min-width:320px}
+#app,.app,.main,.content,.schedule-card,.schedule-head,.table-scroll,.modal,.modal-backdrop,.directory-grid,.stats,.heading-row,.heading-actions{min-width:0;max-width:100%}
+.main{width:calc(100% - 252px)}
+.content>*{min-width:0;max-width:100%}
+img,svg,video,canvas{max-width:100%;height:auto}
+button,a,input,select,textarea{max-width:100%}
+h1,h2,h3,p,small,strong,.slot-name,.slot-meta,.room-name,.room-type{overflow-wrap:anywhere}
+.schedule-card{overflow:hidden}
+.schedule-head,.schedule-actions,.heading-row,.heading-actions{min-width:0}
+.schedule-actions>*{min-width:0}
+.table-scroll{display:block;width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.schedule-grid{width:max-content;min-width:100%;table-layout:fixed}
+.schedule-grid th,.schedule-grid td{max-width:260px;overflow-wrap:anywhere;vertical-align:top}
+.schedule-grid td{min-width:112px}
+.schedule-grid td:first-child,.schedule-grid th:first-child{min-width:112px}
+.slot{height:100%;min-width:0;overflow-wrap:anywhere;word-break:normal}
+.slot-name{line-height:1.35}
+.slot-meta{line-height:1.5;white-space:normal}
+.preview-table{width:max-content;min-width:100%;max-width:none}
+.preview-table th,.preview-table td{white-space:normal;overflow-wrap:anywhere}
+.form-grid,.field,.modal-actions,.modal-head{min-width:0}
+.field input,.field select,.field textarea,.modal input,.modal select,.modal textarea{min-width:0}
+.modal{overflow-x:hidden;overflow-y:auto}
+@media(max-width:1120px){.main{width:calc(100% - 220px)}}
+@media(max-width:760px){
+ .main{width:100%;max-width:100%}
+ .content{width:100%;min-width:0;overflow-x:clip}
+ .schedule-card{width:100%;max-width:100%}
+ .schedule-head>*{min-width:0;max-width:100%}
+ .schedule-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .schedule-actions>*{width:100%;min-width:0}
+ .table-scroll{max-width:calc(100vw - 28px)}
+ .schedule-grid td{min-width:118px;max-width:180px}
+ .schedule-grid td:first-child,.schedule-grid th:first-child{min-width:94px;max-width:110px}
+ .slot{padding:7px 6px;font-size:10px}
+ .slot-name{font-size:10px}
+ .slot-meta{font-size:8px}
+ .modal-backdrop{width:100vw;max-width:100vw}
+ .modal{width:100%;max-width:100%;min-width:0}
+ .modal-actions{flex-wrap:wrap}
+ .modal-actions>*{min-width:0;max-width:100%}
+ .preview-table{min-width:680px}
+ .directory-item,.presence-card,.user-admin-row,.print-queue-row{min-width:0;max-width:100%}
+}
+@media(max-width:390px){
+ .content{padding-inline:10px}
+ .table-scroll{max-width:calc(100vw - 20px)}
+ .schedule-grid td{min-width:108px}
+}
