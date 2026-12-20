@@ -589,15 +589,9 @@
       if(!message){message=document.createElement('small');message.dataset.printResult='';row.append(message);}
       button.disabled=true;button.textContent='Enregistrement…';message.textContent='';
       try{
-        const {data,error}=await supabaseClient.from('print_submissions')
-          .update({printed_at:new Date().toISOString()}).eq('id',id).select('id,printed_at');
+        const {data,error}=await supabaseClient.rpc('mark_print_submission_completed',{p_submission_id:id});
         if(error)throw error;
-        let saved=data?.[0];
-        if(!saved?.printed_at){
-          const check=await supabaseClient.from('print_submissions').select('id,printed_at').eq('id',id).maybeSingle();
-          if(check.error)throw check.error;
-          saved=check.data;
-        }
+        const saved=Array.isArray(data)?data[0]:data;
         if(!saved?.printed_at)throw Error('La confirmation n’a pas été enregistrée.');
         if(file)file.printed_at=saved.printed_at;
         button.textContent='Imprimé ✓';
