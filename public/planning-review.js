@@ -516,17 +516,21 @@ async function refreshConflictState(showDetails=false,conflictDay=dayName(select
 const rawPlanningConflicts=conflicts;
 const originalVisiblePlanningCourses=coursesVisibleForCurrentUser;
 coursesVisibleForCurrentUser=()=>planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate);
-function excludedPlanningConflict(pair){
-  const exempt=course=>{
-    const subject=String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-    return /\b(?:eps|informatique)\b/i.test(subject);
-  };
-  return exempt(pair.a)||exempt(pair.b);
-}
+// Aucun cours n'est exclu selon son intitulé : tous les conflits réels restent visibles.
+function excludedPlanningConflict(){return false}
 function conflictReviewPair(pair){
-  const token=course=>course.id!=null?'id:'+course.id:JSON.stringify([course.jour,course.debut,course.fin,course.cours,course.filiere,course.salle,course.formateur]);
-  const ordered=[pair.a,pair.b].sort((a,b)=>token(a).localeCompare(token(b)));
-  return {owner:ordered[0],other:ordered[1],key:JSON.stringify(ordered.map(token))};
+  // Une décision concerne une seule paire de cours, jamais une catégorie entière.
+  const token=course=>course.id!=null
+    ?'id:'+String(course.id)
+    :JSON.stringify([
+      course.course_date||course._sourceCourseDate||'',
+      course.upload_id||course.upload_file_name||'',
+      course.jour,course.debut,course.fin,course.cours,course.filiere,
+      course.type,course.salle,course.formateur
+    ]);
+  const ordered=[pair.a,pair.b].sort((a,b)=>token(a).localeCompare(token(b),'fr'));
+  const tokens=ordered.map(token);
+  return {owner:ordered[0],other:ordered[1],key:JSON.stringify(tokens)};
 }
 const localConflictReviewKey='cfpi-conflict-reviews-v1';
 function localConflictReviews(){
