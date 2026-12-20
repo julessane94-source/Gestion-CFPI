@@ -36,6 +36,11 @@ test('les répétitions sont réunies et les cours différents conservés',()=>{
 test('un horaire isolé différent du modèle reste inchangé',()=>{
   assert.equal(run("planningNormalizeImportedSlots([{debut:'09:00',fin:'10:00'}])[0].debut"),'09:00');
 });
+test('10h–12h est toujours importé à 10h30–12h30',()=>{
+  assert.equal(run("JSON.stringify(planningNormalizeHeaderSlots([{start:'10:00',end:'12:00'}])[0])"),'{"start":"10:30","end":"12:30"}');
+  assert.equal(run("JSON.stringify(planningNormalizeImportedSlots([{debut:'10:00',fin:'12:00',cours:'Maths'}])[0])"),'{"debut":"10:30","fin":"12:30","cours":"Maths"}');
+  assert.equal(run("planningNormalizeImportedSlots([{debut:'10:30',fin:'12:30'}])[0].debut"),'10:30');
+});
 test('les horaires du document ELEC restent lisibles après midi',()=>{
   assert.equal(run("planningTimeRanges('15h16h')[0].end"),'16:00');
   assert.equal(run("planningTimeRanges('14h15mn-15h')[0].start"),'14:15');

@@ -106,6 +106,7 @@ function planningCoveredSlots(times,from,to){
 // Sous-créneaux des grilles CFPI et plages horaires de restitution.
 function planningCanonicalSlot(start,end){
   const aliases={
+    '10:00/12:00':['10:30','12:30'],
     '08:00/09:00':['08:00','10:00'],'09:00/10:00':['08:00','10:00'],
     '10:30/11:00':['10:30','12:30'],'11:00/12:00':['10:30','12:30'],
     '12:00/13:00':['12:30','14:30'],'13:00/14:00':['12:30','14:30'],'13:00/14:30':['12:30','14:30'],
@@ -118,9 +119,9 @@ function planningCanonicalSlot(start,end){
 }
 function planningNormalizeHeaderSlots(slots){
   const fragments=new Set(slots.filter(s=>planningCanonicalSlot(s.start,s.end)).map(s=>s.start+'/'+s.end));
-  if(fragments.size<2)return slots;
   return slots.map(slot=>{
-    const canonical=planningCanonicalSlot(slot.start,slot.end);
+    const canonical=fragments.size>=2||slot.start==='10:00'&&slot.end==='12:00'
+      ?planningCanonicalSlot(slot.start,slot.end):null;
     return canonical?{...slot,start:canonical[0],end:canonical[1]}:slot;
   });
 }
@@ -129,7 +130,8 @@ function planningNormalizeImportedSlots(rows){
   const seen=new Map(),out=[];
   const norm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
   for(const row of rows){
-    const slot=fragments.size>=2?planningCanonicalSlot(row.debut,row.fin):null;
+    const slot=fragments.size>=2||row.debut==='10:00'&&row.fin==='12:00'
+      ?planningCanonicalSlot(row.debut,row.fin):null;
     const course=slot?{...row,debut:slot[0],fin:slot[1]}:row;
     const signature=JSON.stringify([course.upload_file_name,course._sourceCourseDate,course.course_date,course.jour,course.debut,course.fin,
       norm(course.filiere),norm(course.cours),norm(course.formateur),norm(course.salle)]);
