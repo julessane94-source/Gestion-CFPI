@@ -665,7 +665,6 @@ async function setConflictReview(pair,decision){
 showConflicts=(requestedDay)=>{
   const day=weekdays.includes(requestedDay)||requestedDay==='all'?requestedDay:dayName(selectedDate);
   const weekCourses=planningCoursesForWeek(courses).filter(planningIsCurrentOrFutureCourse);
-  const duplicateGroups=planningDuplicateGroups(weekCourses);
   const undatedCount=remoteMode?courses.filter(course=>!course.course_date).length:0;
   const weekPairs=rawPlanningConflicts(weekCourses).filter(pair=>samePlanningOccurrence(pair)&&!planningIsExactDuplicatePair(pair)&&!excludedPlanningConflict(pair));
   const pairs=weekPairs.filter(pair=>day==='all'||pair.a.jour===day);
@@ -685,8 +684,7 @@ showConflicts=(requestedDay)=>{
   };
   openModal('<div class="modal-head"><div><h3>Chevauchements par jour</h3><p class="modal-sub">'+active.length+
      ' chevauchement(s) à régler. Les cours de dates différentes ne sont jamais comparés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
-     '<div class="modal-note"><strong>Contrôle des données</strong><br>'+duplicateGroups.length+' groupe(s) de doublons exacts détectés dans cette semaine (conservés, sans suppression automatique).<br>'+undatedCount+' ancien(s) cours sans date sont exclus des chevauchements.</div>'+
-     (duplicateGroups.length?'<details open><summary>Doublons exacts à examiner · '+duplicateGroups.length+'</summary>'+duplicateGroups.slice(0,20).map(group=>'<div class="modal-note"><strong>'+escapeHtml(group[0].course_date||group[0].jour)+' · '+group.length+' occurrences</strong><br>'+escapeHtml(group[0].cours||'Cours sans intitulé')+' · '+escapeHtml(group[0].formateur||'Sans formateur')+' · '+escapeHtml(group[0].salle||'Sans salle')+'<br><small>Identifiants : '+group.map(course=>escapeHtml(course.id??'local')).join(', ')+'. Les cours et confirmations de présence sont conservés.</small></div>').join('')+'</details>':'')+    '<label class="filter-wrap">Jour <select id="conflictDayFilter">'+
+     '<div class="modal-note"><strong>Contrôle des données</strong><br>'+undatedCount+' ancien(s) cours sans date sont exclus des chevauchements. Les doublons mutualisés sont regroupés dans le planning.</div>'+    '<label class="filter-wrap">Jour <select id="conflictDayFilter">'+
     [...weekdays,'all'].map(value=>{
       const count=weekPairs.filter(pair=>(value==='all'||pair.a.jour===value)&&conflictReviewStatus(pair)==='pending').length;
       return '<option value="'+value+'" '+(day===value?'selected':'')+'>'+(value==='all'?'Tous les jours':value)+' · '+count+'</option>';
