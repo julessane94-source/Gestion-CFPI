@@ -488,3 +488,45 @@ h1{font-size:clamp(24px,2.1vw,32px);letter-spacing:-1.1px;color:#202833;margin:8
  .week-strip{padding-left:6px;padding-right:6px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+
+/* Correctifs desktop — largeur réelle, commandes et tableaux sans débordement */
+@media (min-width:761px){
+  html,body{width:100%;max-width:100%;overflow-x:hidden}
+  .app-shell{width:100%;max-width:100%;min-width:0}
+  .main{width:calc(100% - 252px);max-width:calc(100% - 252px);min-width:0;margin-left:252px}
+  .content{width:100%;max-width:1580px;min-width:0;margin-inline:auto}
+  .heading-row{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+  .heading-row>div:first-child{flex:1 1 280px;min-width:0}
+  .heading-actions{display:flex;flex:0 1 760px;min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+  .heading-actions .button{flex:0 1 auto;min-width:0;white-space:normal}
+  .schedule-head{display:flex;flex-direction:column;align-items:stretch;min-width:0}
+  .schedule-head>div:first-child{min-width:0}
+  .schedule-actions{display:grid;width:100%;min-width:0;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+  .schedule-actions>*{width:100%;min-width:0;max-width:100%}
+  .schedule-actions .search-box{grid-column:span 2}
+  .schedule-actions .date-switch{grid-column:span 2;justify-content:center}
+  .schedule-actions .select-wrap,.schedule-actions .filter-wrap{justify-content:space-between;padding-inline:10px}
+  .schedule-actions select{min-width:0;max-width:100%;text-overflow:ellipsis}
+  .table-scroll{display:block;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden}
+  #scheduleGrid{width:max-content;min-width:100%;max-width:none}
+  .schedule-grid{width:max-content;min-width:100%;table-layout:fixed}
+  .schedule-card,.stats,.content>*{min-width:0;max-width:100%}
+  .modal{max-width:min(1100px,calc(100vw - 80px));min-width:0}
+  .modal .preview-table{display:block;width:100%;max-width:100%;min-width:0;overflow-x:auto;table-layout:fixed}
+  .modal .preview-table th,.modal .preview-table td{white-space:normal;overflow-wrap:anywhere}
+}
+@media (min-width:1500px){
+  .main{width:calc(100% - 270px);max-width:calc(100% - 270px);margin-left:270px}
+}
+@media (min-width:761px) and (max-width:1100px){
+  .main{width:calc(100% - 218px);max-width:calc(100% - 218px);margin-left:218px}
+  .content{padding-inline:20px}
+  .heading-actions{flex-basis:100%;justify-content:flex-start}
+  .schedule-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .schedule-actions .search-box,.schedule-actions .date-switch{grid-column:span 3}
+}
+@media (min-width:761px) and (max-width:1250px){
+  .heading-row{align-items:flex-start}
+  .heading-actions{flex-basis:100%;justify-content:flex-start}
+}
