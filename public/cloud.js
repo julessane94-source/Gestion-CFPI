@@ -597,14 +597,11 @@
   }
 
   async function cleanupExpiredPrintFiles() {
-    if (currentProfile.role === 'direction') return;
-    const query = supabaseClient.from('print_submissions').select('id,storage_path').is('archived_at',null).lt('week_start', startOfCurrentWeek());
-    const { data: expired, error } = currentProfile.role === 'chef_travaux' ? await query : await query.eq('user_id', currentProfile.id);
-    if (error || !expired?.length) return;
-    const { error: storageError } = await supabaseClient.storage.from('print-submissions').remove(expired.map(file => file.storage_path));
-    if (storageError) throw storageError;
-    const { error: deleteError } = await supabaseClient.from('print_submissions').delete().in('id', expired.map(file => file.id));
-    if (deleteError) throw deleteError;
+    if (currentProfile?.role === 'direction') return;
+    // Les dépôts de semaines précédentes sont archivés automatiquement, jamais supprimés.
+    const {error}=await supabaseClient.from('print_submissions').update({archived_at:new Date().toISOString()})
+      .is('archived_at',null).lt('week_start',startOfCurrentWeek());
+    if(error)throw error;
   }
 
   async function renderPrintFiles(list, container, manager) {
