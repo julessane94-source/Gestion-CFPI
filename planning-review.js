@@ -610,7 +610,7 @@ const rawPlanningConflicts=list=>{
     const unknown=value=>!value||planningConflictValueKey(value)==='a preciser';
     const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
     const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
-    const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&compatiblePlanningTeachers(a.formateur,b.formateur)&&!unknown(a.formateur));
+    const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&!unknown(a.formateur)&&!unknown(b.formateur));
     // Même formateur + même module + mêmes horaires dans plusieurs classes :
     // un cours mutualisé, pas un conflit, quelle que soit la salle.
     if(planningIsExactDuplicatePair({a,b})||planningIsMutualizedClassPair(a,b,sameTeacher))continue;
