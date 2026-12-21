@@ -681,6 +681,7 @@ showConflicts=(requestedDay)=>{
   const row=(pair,index)=>{
     const state=conflictReviewStatus(pair);
     const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:''].filter(Boolean);
+    const suggestions=canReview?conflictMoveCandidates(pair.a):[];
     return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.course_date||pair.a.jour)+' · '+
       escapeHtml(pair.a.debut>pair.b.debut?pair.a.debut:pair.b.debut)+'–'+escapeHtml(pair.a.fin<pair.b.fin?pair.a.fin:pair.b.fin)+'</strong><br>'+
       escapeHtml(pair.a.cours)+' ('+escapeHtml(pair.a.filiere||'—')+') / '+escapeHtml(pair.b.cours)+' ('+escapeHtml(pair.b.filiere||'—')+')<br>'+
@@ -717,8 +718,9 @@ showConflicts=(requestedDay)=>{
 };
 const conflictDetailsButton=$('#seeConflicts');
 if(conflictDetailsButton){
-  conflictDetailsButton.onclick=showConflicts;
-  conflictDetailsButton.insertAdjacentHTML('afterend','<button class="text-link" data-refresh-conflicts>↻ Actualiser</button>');
+  conflictDetailsButton.type='button';
+  conflictDetailsButton.onclick=(event)=>{event.preventDefault();try{showConflicts();}catch(error){console.error('Ouverture des points de vigilance impossible',error);toast('Impossible d’afficher les points de vigilance · '+(error.message||'Erreur inattendue.'));}};
+  conflictDetailsButton.insertAdjacentHTML('afterend','<button class="text-link" type="button" data-refresh-conflicts>↻ Actualiser</button>');
   conflictDetailsButton.nextElementSibling.onclick=()=>refreshConflictState();
 }
 
@@ -776,7 +778,8 @@ if(scheduleActions){
   scheduleActions.insertAdjacentHTML('beforeend',
     '<button class="button button-primary" id="manageConflicts" type="button" aria-label="Ouvrir la gestion des conflits">⚑ Gérer les conflits <span id="manageConflictCount" class="conflict-action-count">—</span></button>'+
     '<button class="button button-light" id="teacherHours">Heures par formateur</button>');
-  $('#manageConflicts').onclick=()=>showConflicts();
+  $('#manageConflicts').type='button';
+  $('#manageConflicts').onclick=(event)=>{event.preventDefault();try{showConflicts();}catch(error){console.error('Ouverture de la gestion des conflits impossible',error);toast('Impossible d’ouvrir la gestion des conflits · '+(error.message||'Erreur inattendue.'));}};
   $('#teacherHours').onclick=showTeacherHours;
   const updateConflictAction=()=>{
     const count=typeof rawPlanningConflicts==='function'?rawPlanningConflicts().length:null;
