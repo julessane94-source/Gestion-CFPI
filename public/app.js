@@ -340,6 +340,30 @@ function directory(mode){const isRooms=mode==='salles',isClasses=mode==='classes
 function showSchedule(){const heading=$('#title');heading.innerHTML='Vue d’ensemble <span class="wave">✳</span>';$('#crumb').textContent='Vue d’ensemble';$('#subtitle').textContent='Toute votre activité pédagogique, en un coup d’œil.';const headingToday=$('#headingToday');if(headingToday)headingToday.textContent=`· ${fmtDate(selectedDate)}`;$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view==='planning'));render()}
 $('#importBtn').onclick=uploadModal;$('#sideImport').onclick=uploadModal;$('#sampleBtn').onclick=addCourse;$('#seeConflicts').onclick=showConflicts;$('#prevDay').onclick=()=>{selectedDate=new Date(selectedDate);selectedDate.setDate(selectedDate.getDate()-1);activeDate=selectedDate;render()};$('#nextDay').onclick=()=>{selectedDate=new Date(selectedDate);selectedDate.setDate(selectedDate.getDate()+1);activeDate=selectedDate;render()};$('#viewMode').onchange=gridRender;$('#classFilter')?.addEventListener('change',gridRender);$('#hourFilter').onchange=gridRender;$('#statusFilter').onchange=gridRender;$('#dayFilter').onchange=e=>{const monday=new Date(selectedDate);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));selectedDate=new Date(monday);selectedDate.setDate(monday.getDate()+weekdays.indexOf(e.target.value));activeDate=selectedDate;render()};$('#search').oninput=e=>{searchQuery=e.target.value;gridRender()};$('#viewFull').onclick=()=>{selectedDate=new Date();activeDate=selectedDate;$('#search').value='';searchQuery='';showSchedule()};$$('.nav').forEach(n=>n.onclick=()=>n.dataset.view==='planning'?showSchedule():directory(n.dataset.view));document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#search').focus()}});render();
 
+/* Délégation robuste des boutons de vigilance.
+   Le gestionnaire en capture fonctionne aussi pour le bouton ajouté dynamiquement
+   par planning-review.js et appelle la dernière version de showConflicts. */
+document.addEventListener('click', event => {
+  const target = event.target;
+  const button = target instanceof Element ? target.closest('#seeConflicts, #manageConflicts') : null;
+  if (!button) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  try {
+    if (typeof showConflicts !== 'function') {
+      throw new Error('Le module de gestion des conflits n’est pas disponible.');
+    }
+    showConflicts();
+  } catch (error) {
+    console.error('Ouverture des points de vigilance impossible:', error);
+    if (typeof toast === 'function') {
+      toast('Impossible d’ouvrir les points de vigilance · ' + (error.message || 'Erreur inattendue.'));
+    } else {
+      window.alert(error.message || 'Impossible d’ouvrir les points de vigilance.');
+    }
+  }
+}, true);
+
 /* Notifications push CFPI : le Service Worker continue de recevoir les alertes en arrière-plan. */
 (() => {
   const button = document.getElementById('enablePushNotifications');
