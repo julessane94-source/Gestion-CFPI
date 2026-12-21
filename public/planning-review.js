@@ -771,6 +771,23 @@ function showTeacherHours(){
 }
 const scheduleActions=$('.heading-actions');
 if(scheduleActions){
-  scheduleActions.insertAdjacentHTML('beforeend','<button class="button button-light" id="teacherHours">Heures par formateur</button>');
+  scheduleActions.insertAdjacentHTML('beforeend',
+    '<button class="button button-primary" id="manageConflicts" type="button" aria-label="Ouvrir la gestion des conflits">⚑ Gérer les conflits <span id="manageConflictCount" class="conflict-action-count">—</span></button>'+
+    '<button class="button button-light" id="teacherHours">Heures par formateur</button>');
+  $('#manageConflicts').onclick=()=>showConflicts();
   $('#teacherHours').onclick=showTeacherHours;
+  const updateConflictAction=()=>{
+    const count=typeof rawPlanningConflicts==='function'?rawPlanningConflicts().length:null;
+    const badge=$('#manageConflictCount');
+    if(badge)badge.textContent=count===null?'Voir':String(count);
+  };
+  updateConflictAction();
+  const previousRenderForConflictButton=window.render;
+  if(typeof previousRenderForConflictButton==='function'){
+    window.render=function(...args){
+      const result=previousRenderForConflictButton.apply(this,args);
+      updateConflictAction();
+      return result;
+    };
+  }
 }
