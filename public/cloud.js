@@ -178,6 +178,7 @@
     if (hoursReviewButton) hoursReviewButton.hidden = !isManager;
     dateLegacyButton.hidden=!isManager;
     $('#printInbox').hidden = !canOversee;
+    $('#teachingArchives').hidden = !isManager;
     printDashboardButton.hidden=!isManager;
     printSoundButton.hidden=currentProfile.role!=='formateur';
     if (isDirector) { $('#manageScheduleUploads').lastChild.textContent = 'Historique des imports'; $('#printInbox').lastChild.textContent = 'Dépôts des formateurs'; }
@@ -597,7 +598,7 @@
 
   async function cleanupExpiredPrintFiles() {
     if (currentProfile.role === 'direction') return;
-    const query = supabaseClient.from('print_submissions').select('id,storage_path').lt('week_start', startOfCurrentWeek());
+    const query = supabaseClient.from('print_submissions').select('id,storage_path').is('archived_at',null).lt('week_start', startOfCurrentWeek());
     const { data: expired, error } = currentProfile.role === 'chef_travaux' ? await query : await query.eq('user_id', currentProfile.id);
     if (error || !expired?.length) return;
     const { error: storageError } = await supabaseClient.storage.from('print-submissions').remove(expired.map(file => file.storage_path));
@@ -681,7 +682,7 @@
     const makeQuery=withCompletion=>{
       let query=supabaseClient.from('print_submissions')
         .select('id,user_id,file_name,storage_path,size_bytes,copies,mime_type,uploaded_at,week_start'+(withCompletion?',printed_at':''))
-        .eq('week_start',startOfCurrentWeek()).order('uploaded_at',{ascending:true});
+        .is('archived_at',null).eq('week_start',startOfCurrentWeek()).order('uploaded_at',{ascending:true});
       return manager?query:query.eq('user_id',currentProfile.id);
     };
     let {data,error}=await makeQuery(true),completionAvailable=true;
@@ -1001,9 +1002,46 @@
       }
     };
   }
+
+  // Archives pédagogiques : seules les opérations du chef des travaux sont autorisées.
+  async function openTeachingArchives(){
+    if(currentProfile?.role!=='chef_travaux')return;
+    openModal(`<div class="modal-head"><div><h3>Archives pédagogiques</h3><p class="modal-sub">Conservez les fiches, les emplois du temps et les ressources pédagogiques sans les supprimer.</p></div><button class="close-modal" id="closeModal">×</button></div>
+      <div class="archive-tabs"><button class="button button-primary" data-archive-tab="prints">Fiches d’impression</button><button class="button button-light" data-archive-tab="schedules">Emplois passés</button><button class="button button-light" data-archive-tab="materials">Archives matière</button></div><div id="archiveContent"><p class="modal-sub">Chargement…</p></div>`);
+    $('#closeModal').onclick=closeModal;
+    document.querySelectorAll('[data-archive-tab]').forEach(button=>button.onclick=()=>{document.querySelectorAll('[data-archive-tab]').forEach(b=>b.className='button button-light');button.className='button button-primary';loadArchiveSection(button.dataset.archiveTab)});
+    await loadArchiveSection('prints');
+  }
+  async function loadArchiveSection(section){
+    const box=$('#archiveContent');if(!box)return;box.innerHTML='<p class="modal-sub">Chargement…</p>';
+    try{
+      if(section==='prints'){
+        const {data,error}=await supabaseClient.from('print_submissions').select('id,user_id,file_name,storage_path,size_bytes,copies,uploaded_at,printed_at,archived_at').not('archived_at','is',null).order('archived_at',{ascending:false});
+        if(error)throw error;
+        const ids=[...new Set((data||[]).map(x=>x.user_id))];let names=new Map();
+        if(ids.length){const r=await supabaseClient.from('profiles').select('id,full_name').in('id',ids);names=new Map((r.data||[]).map(x=>[x.id,x.full_name]));}
+        box.innerHTML=(data||[]).length?'<div class="user-admin-list">'+data.map(f=>'<div class="user-admin-row"><span><strong>'+escapeHtml(f.file_name)+'</strong><small>'+escapeHtml(names.get(f.user_id)||'Formateur')+' · Déposé '+new Date(f.uploaded_at).toLocaleDateString('fr-FR')+' · Archivé '+new Date(f.archived_at).toLocaleDateString('fr-FR')+'</small></span><button class="button button-light" data-archive-download="'+f.id+'">Télécharger</button><button class="button button-light" data-archive-restore-print="'+f.id+'">Restaurer</button></div>').join('')+'</div>':'<p class="modal-sub">Aucune fiche d’impression archivée.</p>';
+        box.querySelectorAll('[data-archive-download]').forEach(b=>b.onclick=async()=>{const f=data.find(x=>x.id===b.dataset.archiveDownload);const r=await supabaseClient.storage.from('print-submissions').createSignedUrl(f.storage_path,90);if(r.error)return toast('Document inaccessible');window.open(r.data.signedUrl,'_blank','noopener')});
+        box.querySelectorAll('[data-archive-restore-print]').forEach(b=>b.onclick=async()=>{const {error}=await supabaseClient.from('print_submissions').update({archived_at:null}).eq('id',b.dataset.archiveRestorePrint);if(error)return toast('Restauration impossible : '+error.message);toast('Fiche restaurée');loadArchiveSection('prints')});
+      }else if(section==='schedules'){
+        const {data:uploads,error}=await supabaseClient.from('schedule_uploads').select('id,file_name,course_count,status,created_at').eq('status','archived').order('created_at',{ascending:false});if(error)throw error;
+        const {data:past,error:pastError}=await supabaseClient.from('courses').select('id,cours,filiere,course_date,active,upload_id').eq('active',false).not('course_date','is',null).order('course_date',{ascending:false}).limit(200);if(pastError)throw pastError;
+        box.innerHTML='<div class="modal-note"><strong>Archiver les emplois échus</strong><p>Les cours dont la date est antérieure à aujourd’hui seront désactivés du planning actif, mais resteront consultables ici.</p><button class="button button-primary" id="archivePastCourses">Archiver les emplois passés</button></div><h4>Imports archivés</h4>'+((uploads||[]).length?'<div class="user-admin-list">'+uploads.map(f=>'<div class="user-admin-row"><span><strong>'+escapeHtml(f.file_name)+'</strong><small>'+Number(f.course_count||0)+' cours · '+new Date(f.created_at).toLocaleDateString('fr-FR')+'</small></span></div>').join('')+'</div>':'<p class="modal-sub">Aucun import archivé.</p>')+'<h4>Cours archivés récents</h4>'+((past||[]).length?'<div class="user-admin-list">'+past.map(c=>'<div class="user-admin-row"><span><strong>'+escapeHtml(c.cours)+'</strong><small>'+escapeHtml(c.filiere)+' · '+c.course_date+'</small></span></div>').join('')+'</div>':'<p class="modal-sub">Aucun cours archivé.</p>');
+        $('#archivePastCourses').onclick=async()=>{if(!confirm('Archiver tous les cours dont la date est passée ? Ils ne seront pas supprimés.'))return;const today=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Dakar'});const {data,error}=await supabaseClient.from('courses').update({active:false}).lt('course_date',today).eq('active',true).select('id');if(error)return toast('Archivage impossible : '+error.message);toast((data||[]).length+' cours archivés');loadArchiveSection('schedules')};
+      }else{
+        box.innerHTML='<div class="modal-note"><strong>Classer les ressources par matière</strong><p>Ajoutez des supports de cours, des évaluations ou des compositions. Chaque document sera classé par matière, classe et année de formation.</p></div><form id="archiveMaterialForm" class="form-grid"><div class="field"><label>Type de document</label><select name="category" required><option value="support">Support de cours</option><option value="evaluation">Évaluation</option><option value="composition">Composition</option></select></div><div class="field"><label>Matière</label><input name="subject" required placeholder="Ex. Électricité"></div><div class="field"><label>Classe / Filière</label><input name="class_name" placeholder="Ex. BEP2 Électricité"></div><div class="field"><label>Année de formation</label><input name="school_year" placeholder="2026-2027"></div><div class="field full"><label>Intitulé du document</label><input name="title" required placeholder="Chapitre, devoir, composition…"></div><div class="field full"><label>Fichier (PDF, Word, Excel ou image · 20 Mo max.)</label><input name="file" type="file" required accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"></div><div class="field full"><button class="button button-primary" type="submit">Enregistrer dans les archives</button><span id="archiveMaterialStatus"></span></div></form><h4>Documents classés</h4><div id="archiveMaterialsList"><p class="modal-sub">Chargement…</p></div>';
+        const {data,error}=await supabaseClient.from('teaching_material_archives').select('*').order('created_at',{ascending:false}).limit(250);if(error)throw error;
+        const list=$('#archiveMaterialsList');list.innerHTML=(data||[]).length?'<div class="user-admin-list">'+data.map(f=>'<div class="user-admin-row"><span><strong>'+escapeHtml(f.title)+'</strong><small>'+({support:'Support de cours',evaluation:'Évaluation',composition:'Composition'}[f.category]||f.category)+' · '+escapeHtml(f.subject)+' · '+escapeHtml(f.class_name||'Toutes classes')+' · '+escapeHtml(f.school_year||'Année non précisée')+'</small></span><button class="button button-light" data-material-download="'+f.id+'">Télécharger</button></div>').join('')+'</div>':'<p class="modal-sub">Aucun document classé pour le moment.</p>';
+        list.querySelectorAll('[data-material-download]').forEach(b=>b.onclick=async()=>{const f=data.find(x=>String(x.id)===b.dataset.materialDownload);const r=await supabaseClient.storage.from('cfpi-archives').createSignedUrl(f.storage_path,90);if(r.error)return toast('Document inaccessible');window.open(r.data.signedUrl,'_blank','noopener')});
+        $('#archiveMaterialForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,values=new FormData(form),file=values.get('file'),button=form.querySelector('button[type=submit]'),status=$('#archiveMaterialStatus');if(!file||file.size>20*1024*1024){status.textContent='Fichier obligatoire, 20 Mo maximum.';return}button.disabled=true;button.textContent='Enregistrement…';try{const safe=file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g,'_').slice(-100),path=currentProfile.id+'/'+crypto.randomUUID()+'-'+safe;const up=await supabaseClient.storage.from('cfpi-archives').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});if(up.error)throw up.error;const saved=await supabaseClient.from('teaching_material_archives').insert({created_by:currentProfile.id,category:values.get('category'),subject:String(values.get('subject')).trim(),class_name:String(values.get('class_name')).trim(),school_year:String(values.get('school_year')).trim(),title:String(values.get('title')).trim(),file_name:file.name,storage_path:path,mime_type:file.type||'application/octet-stream',size_bytes:file.size});if(saved.error){await supabaseClient.storage.from('cfpi-archives').remove([path]);throw saved.error}toast('Document classé dans les archives matière');loadArchiveSection('materials')}catch(error){status.textContent='Enregistrement impossible : '+error.message}finally{button.disabled=false;button.textContent='Enregistrer dans les archives'}};
+      }
+    }catch(error){box.innerHTML='<div class="error-list">Impossible de charger les archives : '+escapeHtml(error.message||'Erreur inconnue')+'. Vérifiez que la migration des archives est appliquée.</div>'}
+  }
+  
   $('#resetPlatform')?.addEventListener('click',openPlatformReset);
   $('#manageScheduleUploads')?.addEventListener('click', openScheduleUploads);
   $('#printInbox')?.addEventListener('click', openPrintInbox);
+  $('#teachingArchives')?.addEventListener('click', openTeachingArchives);
   $('#myPrintSpace')?.addEventListener('click', openMyPrintSpace);
   $('#manageUsers')?.addEventListener('click', manageUsers);
 
