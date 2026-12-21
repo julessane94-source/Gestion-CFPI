@@ -620,7 +620,7 @@ const rawPlanningConflicts=list=>{
   return found;
 };
 const originalVisiblePlanningCourses=coursesVisibleForCurrentUser;
-coursesVisibleForCurrentUser=()=>planningVisibleUniqueCourses(planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate));
+coursesVisibleForCurrentUser=()=>planningVisibleUniqueCourses(planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate).filter(planningIsCurrentOrFutureCourse));
 // Aucun cours n'est exclu selon son intitulé : tous les conflits réels restent visibles.
 function excludedPlanningConflict(){return false}
 function conflictReviewPair(pair){
