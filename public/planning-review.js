@@ -398,7 +398,7 @@ renderPreview=list=>{
         rows.map(({course,index})=>'<tr>'+fields.map(field=>{
           const value=escapeHtml(course[field]||'');
           const control=field==='jour'?'<select data-row="'+index+'" data-field="jour">'+weekdays.map(day=>'<option '+(day===course.jour?'selected':'')+'>'+day+'</option>').join('')+'</select>':
-            field==='formateur'&&!String(course.formateur||'').trim()?'<select aria-label="Formateur obligatoire" data-row="'+index+'" data-field="formateur" required><option value="">— Choisir le formateur —</option>'+teachers.filter(t=>t.active).map(t=>'<option value="'+escapeHtml(t.full_name)+'">'+escapeHtml(t.full_name)+'</option>').join('')+'</select>':
+            field==='formateur'&&!String(course.formateur||'').trim()?'<input aria-label="Formateur (facultatif)" data-row="'+index+'" data-field="formateur" type="text" value="" placeholder="À affecter plus tard">':
             '<input aria-label="'+field+'" data-row="'+index+'" data-field="'+field+'" type="'+(['debut','fin'].includes(field)?'time':'text')+'" value="'+value+'">';
           const suggestion=field==='formateur'?suggestedPlanningTeacher(course.formateur):null;
           return '<td>'+control+(suggestion?'<button class="button button-light" data-associate="'+index+'">Associer à '+escapeHtml(suggestion.full_name)+'</button>':'')+(field==='jour'&&course.course_date?'<small>'+escapeHtml(course.course_date)+'</small>':'')+'</td>';
@@ -427,7 +427,7 @@ renderPreview=list=>{
   if(missingTeachers){
     const warning=document.createElement('div');
     warning.className='error-list';
-    warning.innerHTML='<strong>Formateur obligatoire</strong><br>'+missingTeachers+' cours n’ont pas de formateur. Le chef des travaux doit sélectionner un formateur dans chaque case vide avant de pouvoir enregistrer le planning.';
+    warning.innerHTML='<strong>Formateur à affecter ultérieurement</strong><br>'+missingTeachers+' cours n’ont pas encore de formateur. Ces cours seront importés normalement et signalés dans le tableau de bord du Chef des travaux pour affectation.';
     result.prepend(warning);
   }
   if(planningImportFailures.size){
@@ -457,7 +457,7 @@ renderPreview=list=>{
     const row=list[Number(button.dataset.associate)],teacher=suggestedPlanningTeacher(row.formateur);
     if(teacher){row.formateur=teacher.full_name;renderPreview(list)}
   });
-  $('#confirmImport').disabled=list.some(course=>!course.course_date||!String(course.formateur||'').trim())||planningImportFailures.size>0;
+  $('#confirmImport').disabled=list.some(course=>!course.course_date)||planningImportFailures.size>0;
 };
 
 // La grille suit les heures de début et de fin du planning importé.
@@ -773,6 +773,35 @@ function showTeacherHours(){
   };
   display();
 }
+function updateMissingTeacherDashboard(){
+  const content=$('.content');
+  if(!content)return;
+  let notice=$('#missingTeacherDashboard');
+  const isManager=currentProfile?.role==='chef_travaux';
+  const missing=(Array.isArray(courses)?courses:[]).filter(course=>
+    planningIsCurrentOrFutureCourse(course)&&!String(course.formateur||'').trim()
+  );
+  if(!isManager||!missing.length){
+    notice?.remove();
+    return;
+  }
+  if(!notice){
+    notice=document.createElement('section');
+    notice.id='missingTeacherDashboard';
+    notice.className='modal-note';
+    notice.style.cssText='margin:0 0 16px;padding:16px 18px;border-left:4px solid #f28c28;border-radius:12px;background:#fff7ed;color:#713f12';
+    const stats=content.querySelector('.stats');
+    if(stats)stats.insertAdjacentElement('afterend',notice);
+    else content.prepend(notice);
+  }
+  notice.innerHTML='<strong>⚠ Formateurs à affecter · '+missing.length+' cours</strong><p style="margin:6px 0 0">Certains cours du planning actif n’ont pas encore de formateur. Ils restent importés et visibles. Le Chef des travaux doit compléter leur affectation.</p>'+
+    '<button type="button" class="button button-light" id="reviewMissingTeachers" style="margin-top:10px">Voir les cours concernés</button>';
+  $('#reviewMissingTeachers').onclick=()=>{
+    const rows=missing.map(course=>'<tr><td>'+escapeHtml(course.course_date||course.jour)+'</td><td>'+escapeHtml(course.debut)+'–'+escapeHtml(course.fin)+'</td><td>'+escapeHtml(course.cours||'—')+'</td><td>'+escapeHtml(course.filiere||'—')+'</td><td>'+escapeHtml(course.salle||'À préciser')+'</td></tr>').join('');
+    openModal('<div class="modal-head"><div><h3>Cours sans formateur</h3><p class="modal-sub">'+missing.length+' cours à compléter</p></div><button class="close-modal" id="closeModal">×</button></div><div class="table-scroll"><table class="preview-table"><thead><tr><th>Date / jour</th><th>Horaire</th><th>Cours</th><th>Classe</th><th>Salle</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="modal-actions"><button class="button button-light" id="closeMissingTeachers">Fermer</button></div>');
+    $('#closeMissingTeachers').onclick=closeModal;
+  };
+}
 const scheduleActions=$('.heading-actions');
 if(scheduleActions){
   scheduleActions.insertAdjacentHTML('beforeend',
@@ -785,6 +814,7 @@ if(scheduleActions){
     const count=typeof rawPlanningConflicts==='function'?rawPlanningConflicts().length:null;
     const badge=$('#manageConflictCount');
     if(badge)badge.textContent=count===null?'Voir':String(count);
+    updateMissingTeacherDashboard();
   };
   updateConflictAction();
   const previousRenderForConflictButton=window.render;
