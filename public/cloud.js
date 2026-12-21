@@ -2,6 +2,11 @@
    Le navigateur ne reçoit que la clé publishable ; les accès sont filtrés par RLS. */
 (() => {
   if (!remoteMode) return;
+  // cloud.js doit rester autonome : ne pas dépendre du chargement de planning-review.js.
+  const isPlanningSubjectLabel = value => {
+    const text = String(value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim();
+    return /^(?:tp|td|cm|eps)(?:\\b|[.:])/i.test(text) || /^(?:m[.\\s]+)?m?etres?\\b/i.test(text);
+  };
   let presenceTimer = null;
   let printAlertTimer = null;
   let roomPresenceTimer = null;
