@@ -85,7 +85,7 @@ function planningVisibleUniqueCourses(list){
   const seen=new Set(), result=[];
   for(const course of (Array.isArray(list)?list:[])){
     if(course?.active===false) continue;
-    const norm=value=>String(value??'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ').trim();
+    const norm=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
     const time=value=>String(value??'').trim().replace('.',':');
     const date=course.course_date||('local:'+norm(course.jour));
     const teacher=norm(course.formateur);
