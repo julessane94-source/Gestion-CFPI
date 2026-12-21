@@ -7,6 +7,20 @@
     const text = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
     return /^(?:tp|td|cm|eps)(?:\b|[.:])/i.test(text) || /^(?:m[.\s]+)?m?etres?\b/i.test(text);
   };
+
+  // Résolution locale : le chargement du compte ne doit pas planter si
+  // planning-review.js est absent, ancien ou servi depuis le cache.
+  const planningCourseDisplay = (course, directory) => {
+    if (typeof window.planningCourseDisplay === 'function') {
+      return window.planningCourseDisplay(course, directory);
+    }
+    const teacher = (directory || []).find(item => String(item.id) === String(course.teacher_id));
+    return {
+      ...course,
+      formateur: teacher?.full_name || course.formateur || '',
+      salle: typeof window.roomName === 'function' ? window.roomName(course.salle) : (course.salle || '')
+    };
+  };
   let presenceTimer = null;
   let printAlertTimer = null;
   let roomPresenceTimer = null;
