@@ -338,19 +338,19 @@ $('#importBtn').onclick=uploadModal;$('#sideImport').onclick=uploadModal;$('#sam
         alert('Les notifications push ne sont pas prises en charge par ce navigateur. Sur iPhone, ajoutez d’abord le site à l’écran d’accueil.');
         return;
       }
-      if (!window.supabaseClient) throw new Error('Le service de connexion est indisponible.');
-      const { data: { session } } = await window.supabaseClient.auth.getSession();
+      if (!supabaseClient) throw new Error('Le service de connexion est indisponible.');
+      const { data: { session } } = await supabaseClient.auth.getSession();
       if (!session?.user) throw new Error('Connectez-vous pour activer les notifications.');
       if (!vapidPublicKey) throw new Error('La clé publique Web Push doit encore être configurée.');
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') throw new Error('Autorisation de notification refusée dans le navigateur.');
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(vapidPublicKey) });
-      const { error } = await window.supabaseClient.from('push_subscriptions').upsert({
+      const { error } = await supabaseClient.from('push_subscriptions').upsert({
         user_id: session.user.id, endpoint: subscription.endpoint, subscription: subscription.toJSON(), user_agent: navigator.userAgent, updated_at: new Date().toISOString()
       }, { onConflict: 'endpoint' });
       if (error) throw error;
-      const { data, error: pushError } = await window.supabaseClient.functions.invoke('push-test', { body: {} });
+      const { data, error: pushError } = await supabaseClient.functions.invoke('push-test', { body: {} });
       if (pushError) throw pushError;
       button.textContent = '✓';
       button.title = 'Notifications activées';
