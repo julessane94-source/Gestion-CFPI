@@ -1,0 +1,6 @@
+const CACHE_NAME='cfpi-shell-v1';
+self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(['/','/index.html','/manifest.webmanifest']).catch(()=>{})));self.skipWaiting();});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE_NAME).map(k=>caches.delete(k)))));self.clients.claim();});
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==self.location.origin)return;e.respondWith(fetch(e.request).catch(()=>caches.match(e.request).then(r=>r||caches.match('/index.html'))));});
+self.addEventListener('push',e=>{let d={};try{d=e.data?e.data.json():{}}catch{d={body:e.data?.text()||''}}e.waitUntil(self.registration.showNotification(d.title||'CFPI · Gestion',{body:d.body||'Une nouvelle information est disponible.',icon:'/logo-cfpi.png',badge:'/logo-cfpi.png',tag:d.tag||'cfpi-notification',data:{url:d.url||'/'}}));});
+self.addEventListener('notificationclick',e=>{e.notification.close();const target=new URL(e.notification.data?.url||'/',self.location.origin).href;e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{for(const c of list)if(c.url.startsWith(self.location.origin)&&'focus'in c)return c.focus().then(()=>c.navigate(target));return self.clients.openWindow(target);}));});
