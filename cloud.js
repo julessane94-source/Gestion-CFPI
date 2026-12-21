@@ -142,7 +142,6 @@
 
   function setRoleView() {
     const isManager = currentProfile.role === 'chef_travaux';
-    document.body.classList.toggle('cfpi-manager-view', isManager);
     const isDirector = currentProfile.role === 'direction';
     const canOversee = isManager || isDirector;
     $('#sampleBtn').hidden = !isManager;
@@ -550,7 +549,7 @@
         '<div class="presence-details">'+escapeHtml(item.session_date||'')+' · '+escapeHtml(course.debut||'')+'–'+escapeHtml(course.fin||'')+'<br>'+
         escapeHtml(course.cours||'Cours à préciser')+' · '+escapeHtml(course.filiere||'Classe à préciser')+'<br>Salle : '+escapeHtml(course.salle||'À préciser')+'</div>'+
         (item.status==='absent'?'<p class="presence-note">Salle libérée pour cette séance.</p>':'')+
-        (!manager?'<div class="presence-actions"><button class="button button-primary" data-presence="present" data-id="'+item.id+'" '+(item.status!=='pending'?'disabled':'')+'>Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="'+item.id+'" '+(item.status!=='pending'?'disabled':'')+'>Absent(e)</button></div>':'')+'</article>';
+        (!manager?'<div class="presence-actions"><button class="button button-primary" data-presence="present" data-id="'+item.id+'" '+(item.status==='present'?'disabled':'')+'>Je serai présent(e)</button><button class="button button-light" data-presence="absent" data-id="'+item.id+'" '+(item.status==='absent'?'disabled':'')+'>Absent(e)</button></div>':'')+'</article>';
     }).join('');
     $('#presenceList').innerHTML=list.length?summary+'<div class="presence-cards">'+cards+'</div>':'<p class="modal-sub">Aucune demande pour cette journée.</p>';
     if(!manager)$('#presenceList').querySelectorAll('[data-presence]').forEach(button=>button.onclick=async()=>{
@@ -632,12 +631,12 @@
           const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});
           content=book.SheetNames.map(sheet=>'<h2>'+escapeHtml(sheet)+'</h2>'+XLSX.utils.sheet_to_html(book.Sheets[sheet])).join('<hr>');
         }else if(/\.(pdf|png|jpe?g)$/.test(lower)){
-          content='<iframe title="Document à imprimer" src="'+objectUrl+'" style="display:block;width:100%;max-width:100%;height:calc(100vh - 72px);min-height:320px;border:0"></iframe>';
+          content='<iframe title="Document à imprimer" src="'+objectUrl+'" style="width:100vw;height:90vh;border:0"></iframe>';
         }else{
           printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><body><p>Ce format nécessite une application de lecture. Téléchargez le fichier, puis ouvrez-le pour l’imprimer.</p><a href="'+objectUrl+'" download="'+escapeHtml(file.file_name)+'">Télécharger le document</a></body></html>');
           printWindow.document.close();return;
         }
-        printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><style>*{box-sizing:border-box}html,body{width:100%;max-width:100%;min-height:100%;margin:0;overflow-x:hidden}body{font:14px Arial,sans-serif;padding:16px;overflow-wrap:anywhere}table{width:100%;max-width:100%;border-collapse:collapse;table-layout:auto}td,th{border:1px solid #888;padding:5px;overflow-wrap:anywhere}iframe{display:block;width:100%;max-width:100%;height:calc(100vh - 72px);min-height:320px;border:0}@media print{body{padding:0}iframe{width:100%;height:100vh;min-height:0}}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');
+        printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><style>body{font:14px Arial;margin:20px}table{border-collapse:collapse}td,th{border:1px solid #888;padding:5px}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');
         printWindow.document.close();printWindow.onafterprint=()=>URL.revokeObjectURL(objectUrl);
       }catch{printWindow.close();toast('Impression impossible. Téléchargez le document puis imprimez-le.')}
     });
@@ -1021,6 +1020,22 @@
     if(error)throw error;
     const local=courses.find(course=>String(course.id)===String(data.id));
     if(local)local.conflict_reviews=data.conflict_reviews;
+  };
+
+  window.applyPlanningConflictMove=async(courseId,slot,otherId)=>{
+    if(currentProfile?.role!=='chef_travaux')throw Error('Action réservée au chef des travaux.');
+    if(!courseId||!slot||!slot.course_date||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
+    const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour').eq('id',courseId).single();
+    if(readError)throw readError;
+    const isEps=/\\beps\\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,''));
+    if(isEps&&roomKey(slot.salle)!=='terrain')throw Error('Un cours d’EPS doit obligatoirement se dérouler sur le terrain.');
+    if(!isEps&&roomKey(slot.salle)==='terrain')throw Error('Le terrain est réservé exclusivement aux cours d’EPS.');
+    const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
+    if(updateError)throw updateError;
+    if(otherId!=null)await window.savePlanningConflictDecision(courseId,otherId,'moved');
+    const local=courses.find(item=>String(item.id)===String(courseId));
+    if(local)Object.assign(local,{course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
+    toast('Déplacement accepté et enregistré dans le planning.');
   };
 
   async function loadSharedPlanning(session) {
