@@ -978,3 +978,45 @@ h1{font-size:clamp(24px,2.1vw,32px);letter-spacing:-1.1px;color:#202833;margin:8
     margin-block: 0;
   }
 }
+
+
+/* Correctif desktop : les fenêtres modales doivent rester dans la zone de travail,
+   à droite du menu latéral fixe, et non être centrées sur toute la fenêtre. */
+@media (min-width: 761px) {
+  :root { --cfpi-sidebar-width: 252px; }
+  body.cfpi-manager-view { --cfpi-sidebar-width: 210px; }
+
+  .modal-backdrop,
+  #modalBackdrop.modal-backdrop {
+    inset: 0 0 0 var(--cfpi-sidebar-width);
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: clamp(12px, 2vh, 24px) clamp(12px, 2vw, 28px);
+    justify-items: center;
+    align-items: center;
+  }
+
+  .modal-backdrop .modal,
+  #modalBackdrop .modal {
+    width: min(1000px, 100%);
+    max-width: 100%;
+    min-width: 0;
+    max-height: calc(100dvh - 48px);
+    margin: 0 auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1100px) {
+  :root { --cfpi-sidebar-width: 218px; }
+  body.cfpi-manager-view { --cfpi-sidebar-width: 210px; }
+}
+
+@media (min-width: 1500px) {
+  :root { --cfpi-sidebar-width: 270px; }
+  body.cfpi-manager-view { --cfpi-sidebar-width: 210px; }
+}
