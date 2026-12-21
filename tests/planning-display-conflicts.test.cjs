@@ -27,6 +27,9 @@ test('même module et formateur au même créneau : aucun chevauchement',()=>{
 test('cours mutualisé entre classes et salles différentes : aucun conflit',()=>{
  assert.equal(run("rawPlanningConflicts([{course_date:'2099-01-01',debut:'08:00',fin:'10:00',formateur:'Awa',cours:'Mathématiques',salle:'A1',filiere:'1re classe'},{course_date:'2099-01-01',debut:'08:00',fin:'10:00',formateur:'Awa',cours:'Mathématiques',salle:'A2',filiere:'2e classe'}]).length"),0);
 });
+test('cours mutualisé malgré une variation de civilité du formateur',()=>{
+ assert.equal(run("rawPlanningConflicts([{course_date:'2099-01-01',debut:'08:00',fin:'10:00',formateur:'Mme DIAGNE',cours:'Climatisation',type:'Cours',salle:'Atelier froid',filiere:'CAP3'},{course_date:'2099-01-01',debut:'08:00',fin:'10:00',formateur:'M DIAGNE',cours:'Climatisation',type:'TP',salle:'Atelier froid',filiere:'MOJO'}]).length"),0);
+});
 test('même formateur sur deux modules différents : chevauchement',()=>{
  assert.equal(run("rawPlanningConflicts([{course_date:'2099-01-01',debut:'08:00',fin:'10:00',formateur:'Awa',cours:'Mathématiques',salle:'A1'},{course_date:'2099-01-01',debut:'08:00',fin:'10:00',formateur:'Awa',cours:'Français',salle:'A2'}]).length"),1);
 });
