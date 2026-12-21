@@ -4,8 +4,8 @@
   if (!remoteMode) return;
   // cloud.js doit rester autonome : ne pas dépendre du chargement de planning-review.js.
   const isPlanningSubjectLabel = value => {
-    const text = String(value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim();
-    return /^(?:tp|td|cm|eps)(?:\\b|[.:])/i.test(text) || /^(?:m[.\\s]+)?m?etres?\\b/i.test(text);
+    const text = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    return /^(?:tp|td|cm|eps)(?:\b|[.:])/i.test(text) || /^(?:m[.\s]+)?m?etres?\b/i.test(text);
   };
   let presenceTimer = null;
   let printAlertTimer = null;
@@ -1032,7 +1032,7 @@
     if(!courseId||!slot||!slot.course_date||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
     const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour').eq('id',courseId).single();
     if(readError)throw readError;
-    const isEps=/\\beps\\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,''));
+    const isEps=/\beps\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,''));
     if(isEps&&roomKey(slot.salle)!=='terrain')throw Error('Un cours d’EPS doit obligatoirement se dérouler sur le terrain.');
     if(!isEps&&roomKey(slot.salle)==='terrain')throw Error('Le terrain est réservé exclusivement aux cours d’EPS.');
     const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
