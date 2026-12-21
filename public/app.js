@@ -318,3 +318,46 @@ function showConflicts(){const list=conflicts(courses);openModal(`<div class="mo
 function directory(mode){const isRooms=mode==='salles',isClasses=mode==='classes',visibleCourses=coursesVisibleForCurrentUser(),classNames=currentProfile?.role==='formateur'?visibleCourses.map(c=>c.filiere):[...classes.map(x=>x.name),...visibleCourses.map(c=>c.filiere)],list=isRooms?rooms:isClasses?[...new Set(classNames.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(name=>({name})):teachers.filter(t=>t.active).map(t=>({name:t.full_name}));const label=isRooms?'Salles':isClasses?'Classes':'Formateurs';$('#title').innerHTML=label+' <span class="wave">✳</span>';$('#crumb').textContent=label;$('#subtitle').textContent=isRooms?'Les espaces de cours et de pratique du centre.':isClasses?currentProfile?.role==='formateur'?'Les classes de votre emploi du temps.':'Les classes et filières présentes dans les emplois du temps.':'Répertoire permanent des formateurs, même en l’absence de cours planifiés.';$('#scheduleGrid').innerHTML='<div class="directory-grid" style="padding:16px">'+list.map(item=>'<div class="directory-item"><div class="avatar">'+escapeHtml(item.name.split(' ').map(x=>x[0]).join('').slice(0,2))+'</div><div><strong>'+escapeHtml(item.name)+'</strong><small>'+(isRooms?escapeHtml(item.type)+' · '+escapeHtml(item.capacity):isClasses?visibleCourses.filter(c=>c.filiere===item.name).length+' cours planifié(s)':courses.filter(c=>c.formateur===item.name).length+' cours au planning')+'</small></div></div>').join('')+(list.length?'':'<p class="modal-sub">Aucun résultat.</p>')+'</div>';$('#resultCount').textContent=list.length+' '+(isRooms?'salle(s)':isClasses?'classe(s)':'formateur(s)')+' au total';$('#weekStrip').innerHTML='';$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view===mode))}
 function showSchedule(){const heading=$('#title');heading.innerHTML='Vue d’ensemble <span class="wave">✳</span>';$('#crumb').textContent='Vue d’ensemble';$('#subtitle').textContent='Toute votre activité pédagogique, en un coup d’œil.';const headingToday=$('#headingToday');if(headingToday)headingToday.textContent=`· ${fmtDate(selectedDate)}`;$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.view==='planning'));render()}
 $('#importBtn').onclick=uploadModal;$('#sideImport').onclick=uploadModal;$('#sampleBtn').onclick=addCourse;$('#seeConflicts').onclick=showConflicts;$('#prevDay').onclick=()=>{selectedDate=new Date(selectedDate);selectedDate.setDate(selectedDate.getDate()-1);activeDate=selectedDate;render()};$('#nextDay').onclick=()=>{selectedDate=new Date(selectedDate);selectedDate.setDate(selectedDate.getDate()+1);activeDate=selectedDate;render()};$('#viewMode').onchange=gridRender;$('#classFilter')?.addEventListener('change',gridRender);$('#hourFilter').onchange=gridRender;$('#statusFilter').onchange=gridRender;$('#dayFilter').onchange=e=>{const monday=new Date(selectedDate);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));selectedDate=new Date(monday);selectedDate.setDate(monday.getDate()+weekdays.indexOf(e.target.value));activeDate=selectedDate;render()};$('#search').oninput=e=>{searchQuery=e.target.value;gridRender()};$('#viewFull').onclick=()=>{selectedDate=new Date();activeDate=selectedDate;$('#search').value='';searchQuery='';showSchedule()};$$('.nav').forEach(n=>n.onclick=()=>n.dataset.view==='planning'?showSchedule():directory(n.dataset.view));document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#search').focus()}});render();
+
+/* Notifications push CFPI : le Service Worker continue de recevoir les alertes en arrière-plan. */
+(() => {
+  const button = document.getElementById('enablePushNotifications');
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(error => console.warn('Service Worker CFPI:', error)));
+  }
+  if (!button) return;
+  const vapidPublicKey = window.CFPI_CONFIG?.vapidPublicKey || '';
+  const toBytes = value => {
+    const padding = '='.repeat((4 - value.length % 4) % 4);
+    const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+  };
+  button.addEventListener('click', async () => {
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        alert('Les notifications push ne sont pas prises en charge par ce navigateur. Sur iPhone, ajoutez d’abord le site à l’écran d’accueil.');
+        return;
+      }
+      if (!window.supabaseClient) throw new Error('Le service de connexion est indisponible.');
+      const { data: { session } } = await window.supabaseClient.auth.getSession();
+      if (!session?.user) throw new Error('Connectez-vous pour activer les notifications.');
+      if (!vapidPublicKey) throw new Error('La clé publique Web Push doit encore être configurée.');
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') throw new Error('Autorisation de notification refusée dans le navigateur.');
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(vapidPublicKey) });
+      const { error } = await window.supabaseClient.from('push_subscriptions').upsert({
+        user_id: session.user.id, endpoint: subscription.endpoint, subscription: subscription.toJSON(), user_agent: navigator.userAgent, updated_at: new Date().toISOString()
+      }, { onConflict: 'endpoint' });
+      if (error) throw error;
+      const { data, error: pushError } = await window.supabaseClient.functions.invoke('push-test', { body: {} });
+      if (pushError) throw pushError;
+      button.textContent = '✓';
+      button.title = 'Notifications activées';
+      alert('Notifications activées. ' + (data?.sent ? 'Une notification de test vient de vous être envoyée.' : 'Abonnement enregistré. Vérifiez la configuration Web Push du serveur.'));
+    } catch (error) {
+      console.error('Activation notifications CFPI:', error);
+      alert(error.message || 'Impossible d’activer les notifications.');
+    }
+  });
+})();
