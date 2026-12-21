@@ -643,8 +643,13 @@ function localConflictReviews(){
 }
 function conflictReviewStatus(pair){
   const {owner,other,key}=conflictReviewPair(pair);
-  if(owner.id!=null&&other.id!=null)return owner.conflict_reviews?.[String(other.id)]||'pending';
+  if(owner.id!=null&&other.id!=null){const value=owner.conflict_reviews?.[String(other.id)]||'pending';return typeof value==='object'?(value.status||'pending'):value;}
   return localConflictReviews()[key]||'pending';
+}
+function conflictMoveCandidates(course,list=courses){
+ const duration=toMin(course.fin)-toMin(course.debut);if(!Number.isFinite(duration)||duration<=0)return [];
+ const eps=/\\beps\\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'')),roomNames=eps?['Terrain']:[...new Set((rooms||[]).map(r=>r.name).filter(n=>roomKey(n)!=='terrain'))],date=String(course.course_date||'').slice(0,10),teacher=planningTeacherKey(course.formateur),classKey=planningConflictValueKey(course.filiere),out=[];
+ for(const room of roomNames)for(let start=8*60;start+duration<=18*60;start+=30){const end=start+duration,begin=String(Math.floor(start/60)).padStart(2,'0')+':'+String(start%60).padStart(2,'0'),finish=String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0');if(begin===normalizeTime(course.debut)&&finish===normalizeTime(course.fin)&&roomKey(room)===roomKey(course.salle))continue;const blocked=list.some(other=>{if(String(other.id)===String(course.id)||other.active===false||String(other.course_date||'').slice(0,10)!==date)return false;const os=toMin(other.debut),oe=toMin(other.fin);if(!(start<oe&&os<end))return false;return roomKey(other.salle)===roomKey(room)||(teacher&&teacher===planningTeacherKey(other.formateur))||(classKey&&classKey===planningConflictValueKey(other.filiere));});if(!blocked)out.push({salle:room,debut:begin,fin:finish,course_date:date,jour:course.jour});if(out.length>=5)return out;}return out;
 }
 function samePlanningOccurrence(pair){
   const a=pair.a.course_date||null,b=pair.b.course_date||null;
@@ -681,7 +686,7 @@ showConflicts=(requestedDay)=>{
       escapeHtml(pair.a.cours)+' ('+escapeHtml(pair.a.filiere||'—')+') / '+escapeHtml(pair.b.cours)+' ('+escapeHtml(pair.b.filiere||'—')+')<br>'+
       reasons.map(escapeHtml).join(' · ')+(canReview?'<br><label>Décision <select data-conflict-decision="'+index+'">'+
       [['pending','À régler'],['ignored','Ignoré'],['normal','Normal']].map(([value,label])=>'<option value="'+value+'" '+(value===state?'selected':'')+'>'+label+'</option>').join('')+
-      '</select></label>':'')+'</div>';
+      '</select></label>':'')+(canReview?'<br><strong>Propositions de déplacement</strong>'+(suggestions.length?suggestions.map((slot,n)=>'<div class="modal-note">'+escapeHtml(slot.salle)+' · '+slot.debut+'–'+slot.fin+' <button class="button button-light" data-accept-move="'+index+'" data-slot="'+n+'">Accepter</button></div>').join(''):'<p class="modal-sub">Aucun créneau compatible trouvé.</p>'):'')+'</div>';
   };
   openModal('<div class="modal-head"><div><h3>Chevauchements par jour</h3><p class="modal-sub">'+active.length+
      ' chevauchement(s) à régler. Les cours de dates différentes ne sont jamais comparés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
@@ -697,7 +702,7 @@ showConflicts=(requestedDay)=>{
   $('#closeModal').onclick=closeModal;
   $('#conflictDayFilter').onchange=e=>showConflicts(e.target.value);
   $('#modal [data-refresh-conflicts]').onclick=()=>refreshConflictState(true,day);
-  document.querySelectorAll('[data-conflict-decision]').forEach(select=>select.onchange=async()=>{
+  document.querySelectorAll('[data-accept-move]').forEach(button=>button.onclick=async()=>{const pair=all[Number(button.dataset.acceptMove)],slot=conflictMoveCandidates(pair.a)[Number(button.dataset.slot)];button.disabled=true;try{if(!window.applyPlanningConflictMove)throw Error('Déplacement indisponible.');await window.applyPlanningConflictMove(pair.a.id,slot,pair.b.id);await refreshConflictState(true,day);}catch(error){button.disabled=false;toast('Déplacement non appliqué · '+(error.message||'Réessayez.'));}});\n  document.querySelectorAll('[data-conflict-decision]').forEach(select=>select.onchange=async()=>{
     select.disabled=true;
     try{
       await setConflictReview(all[Number(select.dataset.conflictDecision)],select.value);
