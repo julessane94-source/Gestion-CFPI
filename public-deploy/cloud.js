@@ -1022,6 +1022,22 @@
     if(local)local.conflict_reviews=data.conflict_reviews;
   };
 
+  window.applyPlanningConflictMove=async(courseId,slot,otherId)=>{
+    if(currentProfile?.role!=='chef_travaux')throw Error('Action réservée au chef des travaux.');
+    if(!courseId||!slot||!slot.course_date||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
+    const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour').eq('id',courseId).single();
+    if(readError)throw readError;
+    const isEps=/\\beps\\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,''));
+    if(isEps&&roomKey(slot.salle)!=='terrain')throw Error('Un cours d’EPS doit obligatoirement se dérouler sur le terrain.');
+    if(!isEps&&roomKey(slot.salle)==='terrain')throw Error('Le terrain est réservé exclusivement aux cours d’EPS.');
+    const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
+    if(updateError)throw updateError;
+    if(otherId!=null)await window.savePlanningConflictDecision(courseId,otherId,'moved');
+    const local=courses.find(item=>String(item.id)===String(courseId));
+    if(local)Object.assign(local,{course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
+    toast('Déplacement accepté et enregistré dans le planning.');
+  };
+
   async function loadSharedPlanning(session) {
     if (!session) { cloudLoading = false; return showLogin(); }
     if (loadSharedPromise) return loadSharedPromise;
