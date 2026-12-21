@@ -632,12 +632,12 @@
           const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});
           content=book.SheetNames.map(sheet=>'<h2>'+escapeHtml(sheet)+'</h2>'+XLSX.utils.sheet_to_html(book.Sheets[sheet])).join('<hr>');
         }else if(/\.(pdf|png|jpe?g)$/.test(lower)){
-          content='<iframe title="Document à imprimer" src="'+objectUrl+'" style="width:100vw;height:90vh;border:0"></iframe>';
+          content='<iframe title="Document à imprimer" src="'+objectUrl+'" style="display:block;width:100%;max-width:100%;height:calc(100vh - 72px);min-height:320px;border:0"></iframe>';
         }else{
           printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><body><p>Ce format nécessite une application de lecture. Téléchargez le fichier, puis ouvrez-le pour l’imprimer.</p><a href="'+objectUrl+'" download="'+escapeHtml(file.file_name)+'">Télécharger le document</a></body></html>');
           printWindow.document.close();return;
         }
-        printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><style>body{font:14px Arial;margin:20px}table{border-collapse:collapse}td,th{border:1px solid #888;padding:5px}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');
+        printWindow.document.write('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Impression CFPI</title><style>*{box-sizing:border-box}html,body{width:100%;max-width:100%;min-height:100%;margin:0;overflow-x:hidden}body{font:14px Arial,sans-serif;padding:16px;overflow-wrap:anywhere}table{width:100%;max-width:100%;border-collapse:collapse;table-layout:auto}td,th{border:1px solid #888;padding:5px;overflow-wrap:anywhere}iframe{display:block;width:100%;max-width:100%;height:calc(100vh - 72px);min-height:320px;border:0}@media print{body{padding:0}iframe{width:100%;height:100vh;min-height:0}}</style><body><p>Copies demandées : '+(file.copies||1)+'. Vérifiez ce nombre dans la boîte de dialogue d’impression.</p>'+content+'<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),800))</scr'+'ipt></body></html>');
         printWindow.document.close();printWindow.onafterprint=()=>URL.revokeObjectURL(objectUrl);
       }catch{printWindow.close();toast('Impression impossible. Téléchargez le document puis imprimez-le.')}
     });
