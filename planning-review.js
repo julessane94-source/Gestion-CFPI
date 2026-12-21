@@ -592,9 +592,9 @@ function planningIsMutualizedClassPair(a,b,sameTeacher){
   if(planningConflictValueKey(a.cours)!==planningConflictValueKey(b.cours))return false;
   const classA=planningConflictValueKey(a.filiere),classB=planningConflictValueKey(b.filiere);
   if(!classA||!classB||classA===classB)return false;
-  const roomA=roomKey(a.salle),roomB=roomKey(b.salle);
-  const unknown=value=>!value||planningConflictValueKey(value)==='a preciser';
-  return roomA===roomB||unknown(a.salle)||unknown(b.salle);
+  // Même formateur, même module, mêmes horaires et classes différentes :
+  // il s'agit d'un cours mutualisé, même si les salles diffèrent.
+  return true;
 }
 const rawPlanningConflicts=list=>{
   const found=[];
@@ -611,15 +611,16 @@ const rawPlanningConflicts=list=>{
     const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
     const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
     const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&compatiblePlanningTeachers(a.formateur,b.formateur)&&!unknown(a.formateur));
-    // Même formateur + même module + mêmes horaires = un seul cours mutualisé.
-    if(planningIsExactDuplicatePair({a,b}))continue;
+    // Même formateur + même module + mêmes horaires dans plusieurs classes :
+    // un cours mutualisé, pas un conflit, quelle que soit la salle.
+    if(planningIsExactDuplicatePair({a,b})||planningIsMutualizedClassPair(a,b,sameTeacher))continue;
     // Une salle ne peut accueillir qu'un seul cours à la fois.
     if(sameRoom||sameTeacher)found.push({a,b,sameRoom,sameTeacher});
   }
   return found;
 };
 const originalVisiblePlanningCourses=coursesVisibleForCurrentUser;
-coursesVisibleForCurrentUser=()=>planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate);
+coursesVisibleForCurrentUser=()=>planningVisibleUniqueCourses(planningCoursesForWeek(originalVisiblePlanningCourses(),selectedDate));
 // Aucun cours n'est exclu selon son intitulé : tous les conflits réels restent visibles.
 function excludedPlanningConflict(){return false}
 function conflictReviewPair(pair){
