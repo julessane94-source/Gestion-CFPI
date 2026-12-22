@@ -464,7 +464,26 @@
   async function manageResources() {
     openModal(`<div class="modal-head"><div><h3>Salles et classes</h3><p class="modal-sub">Le répertoire est conservé indépendamment des emplois du temps. Ajoutez ici une classe qui ne figure pas encore dans un planning.</p></div><button class="close-modal" id="closeModal">×</button></div><form id="addRoomForm" class="form-grid"><div class="field"><label>Nouvelle salle ou atelier</label><input name="name" required maxlength="100"></div><div class="field"><label>Type</label><input name="type" value="Salle de cours" required></div><div class="field"><label>Capacité (facultatif)</label><input name="capacity" placeholder="Ex. 24 places"></div><div class="field" style="align-self:end"><button class="button button-primary">Ajouter la salle</button></div></form><form id="addClassForm" class="form-grid" style="margin-top:14px"><div class="field"><label>Ajouter une classe / filière</label><input name="name" required maxlength="120" placeholder="Ex. CAP2 ELEC, BT1 Génie civil"></div><div class="field" style="align-self:end"><button class="button button-light">Ajouter la classe</button></div></form><div id="resourceList">Chargement…</div>`);
     $('#closeModal').onclick=closeModal;
-    const refresh=async()=>{const {data,error}=await supabaseClient.from('rooms').select('id,name,type,capacity').order('name');if(error){$('#resourceList').innerHTML='<div class="error-list">Impossible de charger les salles.</div>';return}rooms=data||[];$('#resourceList').innerHTML=`<h4>Salles (${rooms.length})</h4><div class="user-admin-list">${rooms.map(room=>`<div class="user-admin-row"><span><strong>${escapeHtml(room.name)}</strong><small>${escapeHtml(room.type)} · ${escapeHtml(room.capacity)}</small></span><button class="button button-light" data-remove-room="${room.id}">Retirer</button></div>`).join('')}</div><h4>Classes / filières (${classes.length})</h4><div class="user-admin-list">${classes.map(item=>`<div class="user-admin-row"><strong>${escapeHtml(item.name)}</strong></div>`).join('')||'<p class="modal-sub">Les classes seront recensées au prochain import de planning.</p>'}</div>`;$('#resourceList').querySelectorAll('[data-remove-room]').forEach(button=>button.onclick=async()=>{const room=rooms.find(item=>String(item.id)===button.dataset.removeRoom);if(!confirm(`Retirer ${room.name} du répertoire ? Les cours historiques restent conservés.`))return;const {error}=await supabaseClient.from('rooms').delete().eq('id',room.id);if(error)return toast('Impossible de retirer la salle');await refresh();render()})};
+    const refresh=async()=>{
+      const list=$('#resourceList');list.innerHTML='<p class="modal-sub">Chargement des salles et des classes…</p>';
+      const [roomResult,classResult]=await Promise.all([
+        supabaseClient.from('rooms').select('id,name,type,capacity').order('name'),
+        supabaseClient.from('classes').select('id,name,active').order('name')
+      ]);
+      const errors=[roomResult.error,classResult.error].filter(Boolean);
+      if(errors.length){list.innerHTML='<div class="error-list">Impossible de charger le répertoire : '+escapeHtml(errors.map(e=>e.message||'Erreur Supabase').join(' · '))+'</div><button type="button" class="button button-light" id="retryResources">Réessayer</button>';$('#retryResources').onclick=refresh;return}
+      rooms=uniqueRooms(roomResult.data||[]);
+      classes=uniquePlanningClasses(classResult.data||[]).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+      list.innerHTML=`<div class="resource-section"><h4>Salles et ateliers <span class="resource-count">${rooms.length}</span></h4><div class="user-admin-list">${rooms.map(room=>`<div class="user-admin-row"><span><strong>${escapeHtml(room.name)}</strong><small>${escapeHtml(room.type||'Type non précisé')}${room.capacity?' · '+escapeHtml(room.capacity)+' places':''}</small></span><button type="button" class="button button-light" data-remove-room="${room.id}" aria-label="Supprimer ${escapeHtml(room.name)}">Supprimer</button></div>`).join('')||'<p class="modal-sub">Aucune salle enregistrée.</p>'}</div></div><div class="resource-section"><h4>Classes / filières <span class="resource-count">${classes.length}</span></h4><div class="user-admin-list">${classes.map(item=>`<div class="user-admin-row"><strong>${escapeHtml(item.name)}</strong></div>`).join('')||'<p class="modal-sub">Aucune classe enregistrée pour le moment.</p>'}</div></div>`;
+      list.querySelectorAll('[data-remove-room]').forEach(button=>button.onclick=async()=>{
+        const room=rooms.find(item=>String(item.id)===button.dataset.removeRoom);if(!room)return;
+        if(!confirm(`Confirmer la suppression de la salle « ${room.name} » ? Cette action retire la salle du répertoire, sans supprimer les cours historiques.`))return;
+        button.disabled=true;button.textContent='Suppression…';
+        const {error}=await supabaseClient.from('rooms').delete().eq('id',room.id);
+        if(error){button.disabled=false;button.textContent='Supprimer';return toast('Suppression refusée : '+(error.message||'vérifiez les autorisations du Chef des travaux.'))}
+        await refresh();render();toast('Salle supprimée du répertoire.');
+      });
+    };
     $('#addRoomForm').onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));if(rooms.some(room=>roomKey(room.name)===roomKey(values.name)))return toast('Cette salle existe déjà.');values.name=roomName(values.name);const {error}=await supabaseClient.from('rooms').insert(values);if(error)return toast(error.code==='23505'?'Cette salle existe déjà.':'Ajout impossible.');event.currentTarget.reset();await refresh();render();toast('Salle ajoutée')};
     $('#addClassForm').onsubmit=async event=>{
       event.preventDefault();
@@ -476,6 +495,7 @@
       classes=uniquePlanningClasses([...classes,data]).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
       form.reset();await refresh();render();toast('Classe '+name+' ajoutée');
     };
+    await refresh();
   }
   function todayLocalDate(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Dakar',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()),part=type=>parts.find(item=>item.type===type)?.value;return `${part('year')}-${part('month')}-${part('day')}`}
   async function refreshRoomPresence(){
