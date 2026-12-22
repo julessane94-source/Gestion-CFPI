@@ -579,3 +579,33 @@ details>summary{cursor:pointer;color:#536174;font-weight:700}
   .heading-actions{grid-template-columns:1fr}
   .heading-actions #manageConflicts{grid-column:auto}
 }
+
+
+/* Tableau de bord mobile : hiérarchie visuelle, navigation et actions */
+@media(max-width:760px){
+  html,body{max-width:100%;overflow-x:hidden}
+  .main,.content{min-width:0;width:100%;box-sizing:border-box}
+  .topbar{position:sticky;top:0;z-index:30;background:var(--surface,#fff)}
+  .heading-row{gap:10px;margin-bottom:18px}
+  .heading-row h1{font-size:clamp(25px,7vw,32px);line-height:1.12;letter-spacing:-.035em}
+  .heading-row p{font-size:13px;line-height:1.5}
+  .heading-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:14px}
+  .heading-actions>.button{width:100%;min-width:0;min-height:54px;height:auto;padding:10px 9px;white-space:normal;text-align:center;line-height:1.25;font-size:11px;font-weight:700;border-radius:12px;box-shadow:0 2px 8px #182b2010}
+  .heading-actions>.button-primary{box-shadow:0 5px 14px #d977201c}
+  .heading-actions>.button:first-child{grid-column:1/-1}
+  .heading-actions>.button[hidden]{display:none!important}
+  .stats{margin-top:14px}
+  .stat-card{border-radius:14px;box-shadow:0 3px 12px #1c30200a}
+  .sidebar{z-index:50;padding-bottom:env(safe-area-inset-bottom);height:calc(68px + env(safe-area-inset-bottom))}
+  .main{padding-bottom:calc(78px + env(safe-area-inset-bottom))}
+  .sidebar .nav,.sidebar .nav.active{min-width:64px}
+  .schedule-card,.panel,.stat-card{min-width:0;max-width:100%}
+  .archive-date-group,.archive-type-group{border-radius:12px}
+  .modal-backdrop{z-index:100}
+}
+@media(max-width:390px){
+  .content{padding-left:10px;padding-right:10px}
+  .heading-actions{gap:7px}
+  .heading-actions>.button{font-size:10px;padding:9px 6px}
+  .sidebar .nav,.sidebar .nav.active{min-width:57px}
+}
