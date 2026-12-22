@@ -624,11 +624,10 @@
         const {data,error}=await supabaseClient.rpc('mark_print_submission_completed',{p_submission_id:id});
         if(error)throw error;
         const saved=Array.isArray(data)?data[0]:data;
-        if(!saved?.printed_at)throw Error('La confirmation n’a pas été enregistrée.');
-        if(file)file.printed_at=saved.printed_at;
-        button.textContent='Imprimé ✓';
-        message.textContent='Imprimé · formateur averti dans son espace';
-        toast('Document marqué comme imprimé.');
+        if(!saved?.printed_at||!saved?.archived_at)throw Error('La confirmation ou l’archivage automatique n’a pas été enregistré.');
+        if(file){file.printed_at=saved.printed_at;file.archived_at=saved.archived_at;}
+        toast('Document imprimé et classé automatiquement dans les archives.');
+        manager ? openPrintInbox() : openMyPrintSpace();
       }catch(error){
         button.disabled=false;button.textContent='Marquer comme imprimé';
         message.textContent='Confirmation impossible : '+(error.message||'réessayez.');
@@ -1028,8 +1027,8 @@
             return (!term||haystack.includes(term))&&(!typeFilter.value||f.document_type===typeFilter.value)&&(!statusFilter.value||(statusFilter.value==='archived'?!!f.archived_at:!f.archived_at));
           });
           const groups=new Map();
-          filtered.forEach(f=>{const key=f.document_type||'autre';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f)});
-          results.innerHTML=filtered.length?[...groups.entries()].map(([category,files])=>'<section class="archive-type-group"><h4>'+escapeHtml(labels[category]||category)+' <small>('+files.length+')</small></h4><div class="user-admin-list">'+files.map(f=>'<div class="user-admin-row"><span><strong>'+escapeHtml(f.file_name)+'</strong><small>'+escapeHtml(names.get(f.user_id)||'Formateur')+' · '+escapeHtml(f.subject||'Matière non précisée')+' · Déposé '+new Date(f.uploaded_at).toLocaleDateString('fr-FR')+(f.printed_at?' · Imprimé':'')+(f.archived_at?' · Archivé '+new Date(f.archived_at).toLocaleDateString('fr-FR'):' · En attente d’archivage')+'</small></span><button class="button button-light" data-archive-download="'+f.id+'">Télécharger</button>'+(f.archived_at?'<button class="button button-light" data-archive-restore-print="'+f.id+'">Restaurer</button>':'<button class="button button-primary" data-archive-print="'+f.id+'">Archiver</button>')+'</div>').join('')+'</div></section>').join(''):'<p class="modal-sub">Aucune fiche ne correspond à votre recherche.</p>';
+          filtered.forEach(f=>{const key=(f.archived_at||f.uploaded_at||'').slice(0,10)||'Sans date';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f)});
+          results.innerHTML=filtered.length?[...groups.entries()].map(([date,files])=>'<section class="archive-date-group"><h4>'+escapeHtml(date==='Sans date'?date:new Date(date+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}))+' <small>('+files.length+')</small></h4><div class="user-admin-list">'+files.map(f=>'<div class="user-admin-row"><span><strong>'+escapeHtml(f.file_name)+'</strong><small><span class="archive-type-tag">'+escapeHtml(labels[f.document_type]||'Autres')+'</span> · '+escapeHtml(names.get(f.user_id)||'Formateur')+' · '+escapeHtml(f.subject||'Matière non précisée')+' · Déposé '+new Date(f.uploaded_at).toLocaleDateString('fr-FR')+(f.printed_at?' · Imprimé':'')+(f.archived_at?' · Archivé '+new Date(f.archived_at).toLocaleDateString('fr-FR'):' · En attente d’archivage')+'</small></span><button class="button button-light" data-archive-download="'+f.id+'">Consulter / télécharger</button>'+(f.archived_at?'<button class="button button-light" data-archive-restore-print="'+f.id+'">Restaurer</button>':'<button class="button button-primary" data-archive-print="'+f.id+'">Archiver</button>')+'</div>').join('')+'</div></section>').join(''):'<p class="modal-sub">Aucune fiche ne correspond à votre recherche.</p>';
           results.querySelectorAll('[data-archive-download]').forEach(b=>b.onclick=async()=>{const f=data.find(x=>x.id===b.dataset.archiveDownload);const r=await supabaseClient.storage.from('print-submissions').createSignedUrl(f.storage_path,90);if(r.error)return toast('Document inaccessible');window.open(r.data.signedUrl,'_blank','noopener')});
           results.querySelectorAll('[data-archive-print]').forEach(b=>b.onclick=async()=>{const {error}=await supabaseClient.from('print_submissions').update({archived_at:new Date().toISOString()}).eq('id',b.dataset.archivePrint);if(error)return toast('Archivage impossible : '+error.message);const f=data.find(x=>x.id===b.dataset.archivePrint);if(f)f.archived_at=new Date().toISOString();toast('Fiche d’impression archivée');render()});
           results.querySelectorAll('[data-archive-restore-print]').forEach(b=>b.onclick=async()=>{const {error}=await supabaseClient.from('print_submissions').update({archived_at:null}).eq('id',b.dataset.archiveRestorePrint);if(error)return toast('Restauration impossible : '+error.message);const f=data.find(x=>x.id===b.dataset.archiveRestorePrint);if(f)f.archived_at=null;toast('Fiche restaurée');render()});
