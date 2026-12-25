@@ -1228,6 +1228,29 @@
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
     if(items.some(item=>!String(item.formateur||'').trim()))throw Error('Import bloqué : chaque cours doit être associé à un formateur. Complétez toutes les cases Formateur dans l’aperçu.');
     items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
+    const dayNameForDate=value=>{const d=new Date(value+'T12:00:00');return new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(d).replace(/^./,c=>c.toLocaleUpperCase('fr'));};
+    const planningKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const overlaps=(a,b)=>toMin(a.debut)<toMin(b.fin)&&toMin(b.debut)<toMin(a.fin);
+    items=items.map(item=>({...item,jour:dayNameForDate(item.course_date)}));
+    for(const item of items){
+      const d=new Date(item.course_date+'T12:00:00'),weekday=d.getDay(),limit=(weekday===5||weekday===6)?750:1080;
+      if(weekday===0)throw Error('Import refusé : aucun cours ne peut être programmé le dimanche ('+item.course_date+').');
+      if(toMin(item.debut)<480||toMin(item.fin)<=toMin(item.debut)||toMin(item.fin)>limit)throw Error((weekday===5||weekday===6?'Vendredi et samedi : chaque cours doit se terminer au plus tard à 12 h 30.':'Les cours doivent être compris entre 08 h et 18 h.')+' Vérifiez '+item.cours+' du '+item.course_date+'.');
+    }
+    const occupiedAgainst=replace?[]:courses.filter(item=>item.active!==false);
+    const checked=[];
+    for(const item of items){
+      const candidates=[...occupiedAgainst,...checked].filter(other=>other.active!==false&&other.course_date===item.course_date&&overlaps(item,other));
+      const conflict=candidates.find(other=>{
+        const sameTeacher=planningKey(item.formateur)===planningKey(other.formateur)&&planningKey(item.formateur)!=='';
+        const sameClass=planningKey(item.filiere)===planningKey(other.filiere)&&planningKey(item.filiere)!=='';
+        const sameRoom=roomKey(item.salle)===roomKey(other.salle)&&roomKey(item.salle)!==roomKey('À préciser');
+        const mutualized=sameTeacher&&planningKey(item.cours)===planningKey(other.cours)&&normalizeTime(item.debut)===normalizeTime(other.debut)&&normalizeTime(item.fin)===normalizeTime(other.fin);
+        return sameRoom||sameClass||sameTeacher&&!mutualized;
+      });
+      if(conflict)throw Error('Import refusé : '+item.course_date+' '+item.debut+'–'+item.fin+' entre en conflit avec « '+(conflict.cours||'une autre activité')+' ». Vérifiez le formateur, la classe et la salle.');
+      checked.push(item);
+    }
     const knownRooms = [...rooms];
     items = items.map(item => {
       const salle = roomName(item.salle, knownRooms);
