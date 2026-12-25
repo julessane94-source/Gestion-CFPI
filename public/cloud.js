@@ -1128,18 +1128,38 @@
 
   window.applyPlanningConflictMove=async(courseId,slot,otherId)=>{
     if(currentProfile?.role!=='chef_travaux')throw Error('Action réservée au chef des travaux.');
-    if(!courseId||!slot||!slot.course_date||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
-    const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour').eq('id',courseId).single();
+    if(!courseId||!slot||!/^\d{4}-\d{2}-\d{2}$/.test(slot.course_date||'')||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
+    const date=new Date(slot.course_date+'T12:00:00'),weekday=date.getDay();
+    if(weekday===0)throw Error('Aucun cours ne peut être programmé le dimanche.');
+    const start=Number(slot.debut.slice(0,2))*60+Number(slot.debut.slice(3,5)),end=Number(slot.fin.slice(0,2))*60+Number(slot.fin.slice(3,5));
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<480||end<=start||end>(weekday===5||weekday===6?750:1080))throw Error(weekday===5||weekday===6?'Le vendredi et le samedi, les cours doivent se terminer au plus tard à 12 h 30.':'Créneau invalide : les cours doivent se terminer au plus tard à 18 h.');
+    const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour,teacher_id,active').eq('id',courseId).single();
     if(readError)throw readError;
     const isEps=/\beps\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,''));
     if(isEps&&roomKey(slot.salle)!=='terrain')throw Error('Un cours d’EPS doit obligatoirement se dérouler sur le terrain.');
     if(!isEps&&roomKey(slot.salle)==='terrain')throw Error('Le terrain est réservé exclusivement aux cours d’EPS.');
-    const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
+    const {data:all,error:allError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,teacher_id,active').eq('active',true).neq('id',courseId);
+    if(allError)throw allError;
+    const teacherKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/^(?:madame|monsieur|mme|mlle|melle|mr|m)\.?\s*/,'').replace(/[.\s]+/g,' ').trim();
+    const classKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const teacher=teacherKey(course.formateur),group=classKey(course.filiere);
+    const blocked=(all||[]).find(other=>{
+      if(other.course_date!==slot.course_date)return false;
+      const os=Number(String(other.debut||'').slice(0,2))*60+Number(String(other.debut||'').slice(3,5)),oe=Number(String(other.fin||'').slice(0,2))*60+Number(String(other.fin||'').slice(3,5));
+      if(!(start<oe&&os<end))return false;
+      const sameTeacher=teacher&&teacher===teacherKey(other.formateur),sameClass=group&&group===classKey(other.filiere),sameRoom=roomKey(other.salle)===roomKey(slot.salle);
+      const mutualized=sameTeacher&&classKey(course.cours)===classKey(other.cours)&&String(course.debut)===String(other.debut)&&String(course.fin)===String(other.fin);
+      return sameRoom||sameClass||sameTeacher&&!mutualized;
+    });
+    if(blocked)throw Error('Créneau refusé : le formateur, la classe ou la salle est déjà occupé(e) par « '+(blocked.cours||'une autre activité')+' » le '+slot.course_date+'.');
+    const actualDay=new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(date);
+    const jour=actualDay.charAt(0).toLocaleUpperCase('fr')+actualDay.slice(1);
+    const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
     if(updateError)throw updateError;
     if(otherId!=null)await window.savePlanningConflictDecision(courseId,otherId,'moved');
     const local=courses.find(item=>String(item.id)===String(courseId));
-    if(local)Object.assign(local,{course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
-    toast('Déplacement accepté et enregistré dans le planning.');
+    if(local)Object.assign(local,{course_date:slot.course_date,jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
+    toast('Séance reportée au '+jour+' '+slot.course_date+' · '+slot.debut+'–'+slot.fin+'.');
   };
 
   async function loadSharedPlanning(session) {
