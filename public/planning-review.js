@@ -611,11 +611,13 @@ const rawPlanningConflicts=list=>{
     const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
     const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
     const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&!unknown(a.formateur)&&!unknown(b.formateur));
+    const classA=planningConflictValueKey(a.filiere),classB=planningConflictValueKey(b.filiere);
+    const sameClass=Boolean(classA&&classA===classB&&!unknown(a.filiere)&&!unknown(b.filiere));
     // Même formateur + même module + mêmes horaires dans plusieurs classes :
     // un cours mutualisé, pas un conflit, quelle que soit la salle.
     if(planningIsExactDuplicatePair({a,b})||planningIsMutualizedClassPair(a,b,sameTeacher))continue;
-    // Une salle ne peut accueillir qu'un seul cours à la fois.
-    if(sameRoom||sameTeacher)found.push({a,b,sameRoom,sameTeacher});
+    // Une salle, un formateur ou une classe ne peuvent pas être mobilisés simultanément.
+    if(sameRoom||sameTeacher||sameClass)found.push({a,b,sameRoom,sameTeacher,sameClass});
   }
   return found;
 };
@@ -702,7 +704,7 @@ showConflicts=(requestedDay)=>{
   const canReview=!currentProfile||currentProfile.role==='chef_travaux';
   const row=(pair,index)=>{
     const state=conflictReviewStatus(pair);
-    const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:''].filter(Boolean);
+    const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:'',pair.sameClass?'Classe : '+pair.a.filiere:''].filter(Boolean);
     const suggestions=canReview?conflictMoveCandidates(pair.a):[];
     return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.jour||'Jour à confirmer')+' · '+escapeHtml(pair.a.course_date||'Date non renseignée')+' · '+
       escapeHtml(pair.a.debut>pair.b.debut?pair.a.debut:pair.b.debut)+'–'+escapeHtml(pair.a.fin<pair.b.fin?pair.a.fin:pair.b.fin)+'</strong><br>'+
