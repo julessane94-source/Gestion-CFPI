@@ -1105,7 +1105,11 @@
         if(includeReviews&&String(page.error.message).includes('conflict_reviews'))return loadAllPlanningCourses(false,includeDates);
       }
       if(page.error)return {data:null,error:page.error};
-      data.push(...(page.data||[]));
+      data.push(...(page.data||[]).map(course=>{
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(course.course_date||''))return course;
+        const actual=new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(new Date(course.course_date+'T12:00:00'));
+        return {...course,jour:actual.charAt(0).toLocaleUpperCase('fr')+actual.slice(1)};
+      }));
       if(!page.data||page.data.length<500)return {data,error:null};
     }
   }
@@ -1128,18 +1132,38 @@
 
   window.applyPlanningConflictMove=async(courseId,slot,otherId)=>{
     if(currentProfile?.role!=='chef_travaux')throw Error('Action réservée au chef des travaux.');
-    if(!courseId||!slot||!slot.course_date||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
-    const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour').eq('id',courseId).single();
+    if(!courseId||!slot||!/^\d{4}-\d{2}-\d{2}$/.test(slot.course_date||'')||!slot.debut||!slot.fin||!slot.salle)throw Error('Proposition incomplète.');
+    const date=new Date(slot.course_date+'T12:00:00'),weekday=date.getDay();
+    if(weekday===0)throw Error('Aucun cours ne peut être programmé le dimanche.');
+    const start=Number(slot.debut.slice(0,2))*60+Number(slot.debut.slice(3,5)),end=Number(slot.fin.slice(0,2))*60+Number(slot.fin.slice(3,5));
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<480||end<=start||end>(weekday===5||weekday===6?750:1080))throw Error(weekday===5||weekday===6?'Le vendredi et le samedi, les cours doivent se terminer au plus tard à 12 h 30.':'Créneau invalide : les cours doivent se terminer au plus tard à 18 h.');
+    const {data:course,error:readError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,jour,teacher_id,active').eq('id',courseId).single();
     if(readError)throw readError;
     const isEps=/\beps\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,''));
     if(isEps&&roomKey(slot.salle)!=='terrain')throw Error('Un cours d’EPS doit obligatoirement se dérouler sur le terrain.');
     if(!isEps&&roomKey(slot.salle)==='terrain')throw Error('Le terrain est réservé exclusivement aux cours d’EPS.');
-    const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
+    const {data:all,error:allError}=await supabaseClient.from('courses').select('id,cours,formateur,filiere,course_date,debut,fin,salle,teacher_id,active').eq('active',true).neq('id',courseId);
+    if(allError)throw allError;
+    const teacherKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/^(?:madame|monsieur|mme|mlle|melle|mr|m)\.?\s*/,'').replace(/[.\s]+/g,' ').trim();
+    const classKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const teacher=teacherKey(course.formateur),group=classKey(course.filiere);
+    const blocked=(all||[]).find(other=>{
+      if(other.course_date!==slot.course_date)return false;
+      const os=Number(String(other.debut||'').slice(0,2))*60+Number(String(other.debut||'').slice(3,5)),oe=Number(String(other.fin||'').slice(0,2))*60+Number(String(other.fin||'').slice(3,5));
+      if(!(start<oe&&os<end))return false;
+      const sameTeacher=teacher&&teacher===teacherKey(other.formateur),sameClass=group&&group===classKey(other.filiere),sameRoom=roomKey(other.salle)===roomKey(slot.salle);
+      const mutualized=sameTeacher&&classKey(course.cours)===classKey(other.cours)&&String(course.debut)===String(other.debut)&&String(course.fin)===String(other.fin);
+      return sameRoom||sameClass||sameTeacher&&!mutualized;
+    });
+    if(blocked)throw Error('Créneau refusé : le formateur, la classe ou la salle est déjà occupé(e) par « '+(blocked.cours||'une autre activité')+' » le '+slot.course_date+'.');
+    const actualDay=new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(date);
+    const jour=actualDay.charAt(0).toLocaleUpperCase('fr')+actualDay.slice(1);
+    const {error:updateError}=await supabaseClient.from('courses').update({course_date:slot.course_date,jour,debut:slot.debut,fin:slot.fin,salle:slot.salle}).eq('id',courseId);
     if(updateError)throw updateError;
     if(otherId!=null)await window.savePlanningConflictDecision(courseId,otherId,'moved');
     const local=courses.find(item=>String(item.id)===String(courseId));
-    if(local)Object.assign(local,{course_date:slot.course_date,jour:slot.jour||course.jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
-    toast('Déplacement accepté et enregistré dans le planning.');
+    if(local)Object.assign(local,{course_date:slot.course_date,jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
+    toast('Séance reportée au '+jour+' '+slot.course_date+' · '+slot.debut+'–'+slot.fin+'.');
   };
 
   async function loadSharedPlanning(session) {
@@ -1208,6 +1232,29 @@
     if(items.some(item=>!(/^\d{4}-\d{2}-\d{2}$/.test(item.course_date||''))))throw Error('Indiquez la date de chaque cours avant l’enregistrement.');
     if(items.some(item=>!String(item.formateur||'').trim()))throw Error('Import bloqué : chaque cours doit être associé à un formateur. Complétez toutes les cases Formateur dans l’aperçu.');
     items=resolvePlanningTeacherNames(items.map(item=>({...applyEpsPlanningDetails(item),filiere:canonicalPlanningClassName(item.filiere)})),teachers);
+    const dayNameForDate=value=>{const d=new Date(value+'T12:00:00');return new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(d).replace(/^./,c=>c.toLocaleUpperCase('fr'));};
+    const planningKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const overlaps=(a,b)=>toMin(a.debut)<toMin(b.fin)&&toMin(b.debut)<toMin(a.fin);
+    items=items.map(item=>({...item,jour:dayNameForDate(item.course_date)}));
+    for(const item of items){
+      const d=new Date(item.course_date+'T12:00:00'),weekday=d.getDay(),limit=(weekday===5||weekday===6)?750:1080;
+      if(weekday===0)throw Error('Import refusé : aucun cours ne peut être programmé le dimanche ('+item.course_date+').');
+      if(toMin(item.debut)<480||toMin(item.fin)<=toMin(item.debut)||toMin(item.fin)>limit)throw Error((weekday===5||weekday===6?'Vendredi et samedi : chaque cours doit se terminer au plus tard à 12 h 30.':'Les cours doivent être compris entre 08 h et 18 h.')+' Vérifiez '+item.cours+' du '+item.course_date+'.');
+    }
+    const occupiedAgainst=replace?[]:courses.filter(item=>item.active!==false);
+    const checked=[];
+    for(const item of items){
+      const candidates=[...occupiedAgainst,...checked].filter(other=>other.active!==false&&other.course_date===item.course_date&&overlaps(item,other));
+      const conflict=candidates.find(other=>{
+        const sameTeacher=planningKey(item.formateur)===planningKey(other.formateur)&&planningKey(item.formateur)!=='';
+        const sameClass=planningKey(item.filiere)===planningKey(other.filiere)&&planningKey(item.filiere)!=='';
+        const sameRoom=roomKey(item.salle)===roomKey(other.salle)&&roomKey(item.salle)!==roomKey('À préciser');
+        const mutualized=sameTeacher&&planningKey(item.cours)===planningKey(other.cours)&&normalizeTime(item.debut)===normalizeTime(other.debut)&&normalizeTime(item.fin)===normalizeTime(other.fin);
+        return sameRoom||sameClass||sameTeacher&&!mutualized;
+      });
+      if(conflict)throw Error('Import refusé : '+item.course_date+' '+item.debut+'–'+item.fin+' entre en conflit avec « '+(conflict.cours||'une autre activité')+' ». Vérifiez le formateur, la classe et la salle.');
+      checked.push(item);
+    }
     const knownRooms = [...rooms];
     items = items.map(item => {
       const salle = roomName(item.salle, knownRooms);

@@ -611,11 +611,13 @@ const rawPlanningConflicts=list=>{
     const sameRoom=roomKey(a.salle)===roomKey(b.salle)&&!unknown(a.salle);
     const teacherA=planningTeacherKey(a.formateur),teacherB=planningTeacherKey(b.formateur);
     const sameTeacher=Boolean(teacherA&&teacherA===teacherB&&!unknown(a.formateur)&&!unknown(b.formateur));
+    const classA=planningConflictValueKey(a.filiere),classB=planningConflictValueKey(b.filiere);
+    const sameClass=Boolean(classA&&classA===classB&&!unknown(a.filiere)&&!unknown(b.filiere));
     // Même formateur + même module + mêmes horaires dans plusieurs classes :
     // un cours mutualisé, pas un conflit, quelle que soit la salle.
     if(planningIsExactDuplicatePair({a,b})||planningIsMutualizedClassPair(a,b,sameTeacher))continue;
-    // Une salle ne peut accueillir qu'un seul cours à la fois.
-    if(sameRoom||sameTeacher)found.push({a,b,sameRoom,sameTeacher});
+    // Une salle, un formateur ou une classe ne peuvent pas être mobilisés simultanément.
+    if(sameRoom||sameTeacher||sameClass)found.push({a,b,sameRoom,sameTeacher,sameClass});
   }
   return found;
 };
@@ -648,8 +650,30 @@ function conflictReviewStatus(pair){
 }
 function conflictMoveCandidates(course,list=courses){
  const duration=toMin(course.fin)-toMin(course.debut);if(!Number.isFinite(duration)||duration<=0)return [];
- const eps=/\beps\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')),roomNames=eps?['Terrain']:[...new Set((rooms||[]).map(r=>r.name).filter(n=>roomKey(n)!=='terrain'))],date=String(course.course_date||'').slice(0,10),teacher=planningTeacherKey(course.formateur),classKey=planningConflictValueKey(course.filiere),out=[];
- for(const room of roomNames)for(let start=8*60;start+duration<=18*60;start+=30){const end=start+duration,begin=String(Math.floor(start/60)).padStart(2,'0')+':'+String(start%60).padStart(2,'0'),finish=String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0');if(begin===normalizeTime(course.debut)&&finish===normalizeTime(course.fin)&&roomKey(room)===roomKey(course.salle))continue;const blocked=list.some(other=>{if(String(other.id)===String(course.id)||other.active===false||String(other.course_date||'').slice(0,10)!==date)return false;const os=toMin(other.debut),oe=toMin(other.fin);if(!(start<oe&&os<end))return false;return roomKey(other.salle)===roomKey(room)||(teacher&&teacher===planningTeacherKey(other.formateur))||(classKey&&classKey===planningConflictValueKey(other.filiere));});if(!blocked)out.push({salle:room,debut:begin,fin:finish,course_date:date,jour:course.jour});if(out.length>=5)return out;}return out;
+ const eps=/\beps\b/i.test(String(course.cours||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')),roomNames=eps?['Terrain']:[...new Set((rooms||[]).map(r=>r.name).filter(n=>roomKey(n)!=='terrain'))],origin=String(course.course_date||'').slice(0,10),teacher=planningTeacherKey(course.formateur),classKey=planningConflictValueKey(course.filiere),out=[];
+ if(!origin)return [];
+ const dateAt=offset=>{const d=new Date(origin+'T12:00:00');d.setDate(d.getDate()+offset);return d;};
+ const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ const dayLabel=d=>new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(d);
+ for(let offset=0;offset<=21;offset++){
+  const dateObj=dateAt(offset),weekday=dateObj.getDay(),date=dateKey(dateObj);
+  if(weekday===0)continue;
+  const latestEnd=(weekday===5||weekday===6)?12*60+30:18*60;
+  for(const room of roomNames)for(let start=8*60;start+duration<=latestEnd;start+=30){
+   const end=start+duration,begin=String(Math.floor(start/60)).padStart(2,'0')+':'+String(start%60).padStart(2,'0'),finish=String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0');
+   if(date===origin&&begin===normalizeTime(course.debut)&&finish===normalizeTime(course.fin)&&roomKey(room)===roomKey(course.salle))continue;
+   const blocked=list.some(other=>{
+    if(String(other.id)===String(course.id)||other.active===false||String(other.course_date||'').slice(0,10)!==date)return false;
+    const os=toMin(other.debut),oe=toMin(other.fin);if(!(start<oe&&os<end))return false;
+    const sameTeacher=teacher&&teacher===planningTeacherKey(other.formateur),sameClass=classKey&&classKey===planningConflictValueKey(other.filiere),sameRoom=roomKey(other.salle)===roomKey(room);
+    const shared= sameTeacher&&planningConflictValueKey(course.cours)===planningConflictValueKey(other.cours)&&normalizeTime(course.debut)===normalizeTime(other.debut)&&normalizeTime(course.fin)===normalizeTime(other.fin);
+    return sameRoom||sameTeacher&&!shared||sameClass;
+   });
+   if(!blocked)out.push({salle:room,debut:begin,fin:finish,course_date:date,jour:dayLabel(dateObj)});
+   if(out.length>=8)return out;
+  }
+ }
+ return out;
 }
 function samePlanningOccurrence(pair){
   const a=pair.a.course_date||null,b=pair.b.course_date||null;
@@ -680,14 +704,14 @@ showConflicts=(requestedDay)=>{
   const canReview=!currentProfile||currentProfile.role==='chef_travaux';
   const row=(pair,index)=>{
     const state=conflictReviewStatus(pair);
-    const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:''].filter(Boolean);
+    const reasons=[pair.sameRoom?'Salle : '+pair.a.salle:'',pair.sameTeacher?'Formateur : '+pair.a.formateur:'',pair.sameClass?'Classe : '+pair.a.filiere:''].filter(Boolean);
     const suggestions=canReview?conflictMoveCandidates(pair.a):[];
-    return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.course_date||pair.a.jour)+' · '+
+    return '<div class="error-list" style="margin:9px 0"><strong>'+escapeHtml(pair.a.jour||'Jour à confirmer')+' · '+escapeHtml(pair.a.course_date||'Date non renseignée')+' · '+
       escapeHtml(pair.a.debut>pair.b.debut?pair.a.debut:pair.b.debut)+'–'+escapeHtml(pair.a.fin<pair.b.fin?pair.a.fin:pair.b.fin)+'</strong><br>'+
       escapeHtml(pair.a.cours)+' ('+escapeHtml(pair.a.filiere||'—')+') / '+escapeHtml(pair.b.cours)+' ('+escapeHtml(pair.b.filiere||'—')+')<br>'+
       reasons.map(escapeHtml).join(' · ')+(canReview?'<br><label>Décision <select data-conflict-decision="'+index+'">'+
       [['pending','À régler'],['ignored','Ignoré'],['normal','Normal']].map(([value,label])=>'<option value="'+value+'" '+(value===state?'selected':'')+'>'+label+'</option>').join('')+
-      '</select></label>':'')+(canReview?'<br><strong>Propositions de déplacement</strong>'+(suggestions.length?suggestions.map((slot,n)=>'<div class="modal-note">'+escapeHtml(slot.salle)+' · '+slot.debut+'–'+slot.fin+' <button class="button button-light" data-accept-move="'+index+'" data-slot="'+n+'">Accepter</button></div>').join(''):'<p class="modal-sub">Aucun créneau compatible trouvé.</p>'):'')+'</div>';
+      '</select></label>':'')+(canReview?'<br><strong>Propositions de déplacement</strong>'+(suggestions.length?suggestions.map((slot,n)=>'<div class="modal-note"><strong>'+escapeHtml(slot.jour)+' '+escapeHtml(slot.course_date)+'</strong><br>'+escapeHtml(slot.salle)+' · '+slot.debut+'–'+slot.fin+' <button class="button button-light" data-accept-move="'+index+'" data-slot="'+n+'">Accepter</button></div>').join(''):'<p class="modal-sub">Aucun créneau compatible trouvé.</p>'):'')+'</div>';
   };
   openModal('<div class="modal-head"><div><h3>Chevauchements par jour</h3><p class="modal-sub">'+active.length+
      ' chevauchement(s) à régler. Les cours de dates différentes ne sont jamais comparés.</p></div><button class="close-modal" id="closeModal">×</button></div>'+
