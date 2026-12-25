@@ -1105,7 +1105,11 @@
         if(includeReviews&&String(page.error.message).includes('conflict_reviews'))return loadAllPlanningCourses(false,includeDates);
       }
       if(page.error)return {data:null,error:page.error};
-      data.push(...(page.data||[]));
+      data.push(...(page.data||[]).map(course=>{
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(course.course_date||''))return course;
+        const actual=new Intl.DateTimeFormat('fr-FR',{weekday:'long'}).format(new Date(course.course_date+'T12:00:00'));
+        return {...course,jour:actual.charAt(0).toLocaleUpperCase('fr')+actual.slice(1)};
+      }));
       if(!page.data||page.data.length<500)return {data,error:null};
     }
   }
