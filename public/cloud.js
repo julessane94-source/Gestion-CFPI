@@ -163,7 +163,7 @@
     const isManager = currentProfile.role === 'chef_travaux';
     const isDirector = currentProfile.role === 'direction';
     const canOversee = isManager || isDirector;
-    $('#sampleBtn').hidden = !isManager;
+    $('#sampleBtn').hidden = !isManager;\n    if (roomMoveButton) roomMoveButton.hidden = !canOversee;
     const downloadButton = $('#downloadWeek');
     if (downloadButton) downloadButton.textContent = canOversee ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
     $('#importBtn').hidden = !isManager;
@@ -1203,6 +1203,73 @@
     if(local)Object.assign(local,{course_date:slot.course_date,jour,debut:slot.debut,fin:slot.fin,salle:slot.salle});
     toast('Séance reportée au '+jour+' '+slot.course_date+' · '+slot.debut+'–'+slot.fin+'.');
   };
+
+
+  // Propositions de déplacement de salle : aucune modification du planning
+  // avant validation explicite du chef des travaux.
+  const roomMoveButton=document.createElement('button');
+  roomMoveButton.id='roomMoveProposalsButton';
+  roomMoveButton.className='button button-light';
+  roomMoveButton.textContent='⇄ Propositions de salles';
+  roomMoveButton.hidden=true;
+  $('.heading-actions').append(roomMoveButton);
+  roomMoveButton.addEventListener('click',openRoomMoveProposals);
+
+  function roomMoveOverlaps(a,b){
+    const mins=v=>Number(String(v||'').slice(0,2))*60+Number(String(v||'').slice(3,5));
+    return a.course_date===b.course_date&&mins(a.debut)<mins(b.fin)&&mins(b.debut)<mins(a.fin);
+  }
+  async function openRoomMoveProposals(){
+    if(!['chef_travaux','direction'].includes(currentProfile?.role))return;
+    const manager=currentProfile.role==='chef_travaux';
+    const {data:proposals,error}=await supabaseClient.from('planning_room_move_proposals')
+      .select('id,course_id,target_room,note,status,created_at,proposed_by,reviewed_at')
+      .order('created_at',{ascending:false}).limit(200);
+    if(error){toast('Propositions indisponibles : '+error.message+' · Appliquez la migration planning_room_move_proposals.');return;}
+    const overlay=document.createElement('div');overlay.className='modal-backdrop open';overlay.id='roomMoveBackdrop';
+    const active=courses.filter(x=>x.active!==false&&x.course_date);
+    const courseLabel=x=>[x.course_date,x.debut+'–'+x.fin,x.cours,x.filiere,x.formateur,'Salle actuelle : '+x.salle].filter(Boolean).join(' · ');
+    const roomNames=[...new Set(rooms.map(x=>x.name).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+    overlay.innerHTML='<section class="modal" style="max-width:900px;width:min(94vw,900px);max-height:88vh;overflow:auto"><div class="modal-head"><div><h3>Propositions de déplacement</h3><p class="modal-sub">Les salles proposées ne sont jamais attribuées automatiquement. Le chef des travaux valide chaque déplacement.</p></div><button class="close-modal" type="button" data-close>×</button></div>'+
+      (manager?'<form id="roomMoveForm" class="form-grid"><div class="field full"><label>Cours à déplacer</label><select name="course_id" required><option value="">Choisir un cours actif…</option>'+active.map(x=>'<option value="'+x.id+'">'+escapeHtml(courseLabel(x))+'</option>').join('')+'</select></div><div class="field"><label>Salle proposée</label><select name="target_room" required><option value="">Choisir une salle…</option>'+roomNames.map(x=>'<option>'+escapeHtml(x)+'</option>').join('')+'</select></div><div class="field"><label>Motif / précision</label><input name="note" maxlength="300" placeholder="Ex. conflit de salle"></div><div class="field full"><p id="roomMoveAvailability" class="modal-sub">Sélectionnez un cours et une salle pour vérifier le créneau.</p><button class="button button-primary" type="submit">Enregistrer la proposition</button></div></form>':'')+
+      '<div class="availability-list-head"><h4>Suivi des propositions</h4></div><div id="roomMoveRows"></div></section>';
+    document.body.append(overlay);document.body.style.overflow='hidden';
+    const close=()=>{overlay.remove();document.body.style.overflow=''};overlay.querySelector('[data-close]').onclick=close;overlay.onclick=e=>{if(e.target===overlay)close()};
+    const form=overlay.querySelector('#roomMoveForm'),availability=overlay.querySelector('#roomMoveAvailability');
+    const checkChoice=()=>{
+      if(!form)return;const course=active.find(x=>String(x.id)===form.elements.course_id.value),room=form.elements.target_room.value;
+      if(!course||!room){availability.textContent='Sélectionnez un cours et une salle.';return;}
+      const collision=active.find(x=>String(x.id)!==String(course.id)&&roomKey(x.salle)===roomKey(room)&&roomMoveOverlaps(course,x));
+      availability.textContent=collision?'Salle indisponible : '+courseLabel(collision):'Aucun cours n’occupe cette salle sur ce créneau. La disponibilité sera revérifiée à la validation.';
+      availability.style.color=collision?'#b45309':'';
+    };
+    form?.elements.course_id.addEventListener('change',checkChoice);form?.elements.target_room.addEventListener('change',checkChoice);
+    form?.addEventListener('submit',async e=>{
+      e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;
+      try{
+        const course=active.find(x=>String(x.id)===form.elements.course_id.value),target=form.elements.target_room.value;
+        if(!course||!target)throw Error('Choisissez un cours et une salle.');
+        if(roomKey(course.salle)===roomKey(target))throw Error('Choisissez une salle différente de la salle actuelle.');
+        const collision=active.find(x=>String(x.id)!==String(course.id)&&roomKey(x.salle)===roomKey(target)&&roomMoveOverlaps(course,x));
+        if(collision)throw Error('Cette salle est déjà occupée par '+courseLabel(collision));
+        const {error}=await supabaseClient.from('planning_room_move_proposals').insert({course_id:course.id,target_room:target,note:String(form.elements.note.value||'').trim(),proposed_by:currentProfile.id});
+        if(error)throw error;toast('Proposition enregistrée. Le planning reste inchangé.');close();openRoomMoveProposals();
+      }catch(err){toast('Proposition non enregistrée : '+err.message)}finally{button.disabled=false}
+    });
+    const rows=overlay.querySelector('#roomMoveRows');
+    const statusLabel={pending:'En attente',approved:'Validée',rejected:'Refusée',stale:'Indisponible / périmée'};
+    rows.innerHTML=proposals?.length?'<div class="availability-cards">'+proposals.map(p=>{
+      const course=active.find(x=>String(x.id)===String(p.course_id));
+      return '<article class="availability-card"><div><span class="availability-kind">'+escapeHtml(statusLabel[p.status]||p.status)+'</span><h4>'+(course?escapeHtml(course.cours+' · '+course.filiere):'Cours #'+p.course_id)+'</h4><p>'+escapeHtml(course?course.date||course.course_date+' · '+course.debut+'–'+course.fin+' · '+course.salle+' → '+p.target_room:'Cours indisponible')+'</p><p>'+escapeHtml(p.note||'')+'</p></div><div class="availability-card-actions">'+(manager&&p.status==='pending'?'<button class="button button-primary" data-approve="'+p.id+'">Valider la salle</button><button class="button button-light" data-reject="'+p.id+'">Refuser</button>':'')+'</div></article>';
+    }).join('')+'</div>':'<p class="modal-sub">Aucune proposition enregistrée.</p>';
+    rows.querySelectorAll('[data-approve]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true;try{const {data,error}=await supabaseClient.rpc('approve_planning_room_move',{p_proposal_id:b.dataset.approve});if(error)throw error;await window.refreshPlanningForConflicts();render();toast('Salle attribuée après validation. Les propositions concurrentes de cette salle sont retirées.');close();openRoomMoveProposals()}catch(err){toast('Validation refusée : '+err.message);b.disabled=false}
+    });
+    rows.querySelectorAll('[data-reject]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true;const {error}=await supabaseClient.from('planning_room_move_proposals').update({status:'rejected',reviewed_by:currentProfile.id,reviewed_at:new Date().toISOString()}).eq('id',b.dataset.reject).eq('status','pending');
+      if(error){toast('Refus impossible : '+error.message);b.disabled=false;return}toast('Proposition refusée.');close();openRoomMoveProposals();
+    });
+  }
 
   async function loadSharedPlanning(session) {
     if (!session) { cloudLoading = false; return showLogin(); }
