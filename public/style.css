@@ -687,3 +687,30 @@ details>summary{cursor:pointer;color:#536174;font-weight:700}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+
+/* Registre des disponibilités et engagements */
+.availability-modal{width:min(860px,calc(100vw - 28px));max-height:min(90vh,900px);overflow:auto}
+.availability-form-wrap{background:#fff8f1;border:1px solid #f5dfca;border-radius:16px;padding:18px;margin:14px 0}
+.availability-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.availability-form>label,.availability-form .availability-grid{min-width:0}
+.availability-form label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;color:#475569}
+.availability-form input,.availability-form select,.availability-form textarea,.availability-list-head input{width:100%;min-width:0;border:1px solid #dbe1e8;border-radius:10px;padding:11px 12px;background:white;color:#172033;font:inherit}
+.availability-form>label:nth-child(3),.availability-form>label:nth-child(6),.availability-form>label:nth-child(7),.availability-form .availability-grid,.availability-actions,#availabilityMessage{grid-column:1/-1}
+.availability-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.availability-all-day{display:flex!important;flex-direction:row!important;align-items:center}
+.availability-all-day input{width:auto}
+.availability-actions{display:flex;gap:8px;flex-wrap:wrap}
+.availability-list-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 10px}
+.availability-list-head h4{margin:0}
+.availability-list-head input{max-width:360px}
+.availability-cards{display:grid;gap:10px}
+.availability-card{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:14px;border:1px solid #e6eaf0;border-radius:14px;background:#fff}
+.availability-card h4{margin:7px 0;font-size:15px}
+.availability-card p{margin:4px 0;color:#667085;font-size:13px;overflow-wrap:anywhere}
+.availability-kind{display:inline-block;background:#fff0e2;color:#a64f12;border-radius:20px;padding:4px 9px;font-size:11px;font-weight:800}
+.availability-card-actions{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0}
+.availability-history{margin-top:18px;border-top:1px solid #e6eaf0;padding-top:12px}
+.availability-history summary{font-weight:700;cursor:pointer}
+.availability-history p{font-size:12px;color:#667085}
+@media(max-width:640px){.availability-modal{width:calc(100vw - 12px);max-height:94vh;padding:16px}.availability-form{grid-template-columns:1fr}.availability-form>label,.availability-form .availability-grid,.availability-actions,#availabilityMessage{grid-column:1}.availability-grid{grid-template-columns:1fr}.availability-list-head{align-items:stretch;flex-direction:column}.availability-list-head input{max-width:none}.availability-card{flex-direction:column}.availability-card-actions{width:100%}.availability-card-actions button{flex:1}}
