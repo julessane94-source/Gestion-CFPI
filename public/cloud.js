@@ -163,7 +163,8 @@
     const isManager = currentProfile.role === 'chef_travaux';
     const isDirector = currentProfile.role === 'direction';
     const canOversee = isManager || isDirector;
-    $('#sampleBtn').hidden = !isManager;\n    if (roomMoveButton) roomMoveButton.hidden = !canOversee;
+    $('#sampleBtn').hidden = !isManager;
+    if (roomMoveButton) roomMoveButton.hidden = !canOversee;
     const downloadButton = $('#downloadWeek');
     if (downloadButton) downloadButton.textContent = canOversee ? '↓ Télécharger un planning' : '↓ Télécharger ma semaine';
     $('#importBtn').hidden = !isManager;
